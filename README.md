@@ -26,7 +26,7 @@
 
 ## 安装与使用
 
-运行于 CPA 插件宿主，令牌刷新接口按 **CPA v8.0.43** 核对；当前 [Release](https://github.com/howiepu/codex-5h-reset/releases) 提供 **Linux amd64** 安装包。
+运行于 CPA 插件宿主，接口与真实宿主兼容性以 **CPA v8.1.18** 验证；[Release](https://github.com/howiepu/codex-5h-reset/releases) 提供 **Linux amd64** 安装包。自 0.1.9 起，Linux 动态库使用与 CPA 默认 Linux 包一致的 **GLIBC 2.17** 构建基线；不支持 CPA 的 `no-plugin` 构建或 musl 环境。
 
 1. 在 CPA 插件商店添加自定义源：
 
@@ -53,7 +53,7 @@
 
 额度保护需要 **CPA v8.1.4 或更新版本**，默认关闭。打开“额度保护”页，启用总开关、勾选目标账号，设置 5 小时及每周的最低剩余百分比后保存。支持 0～99%，0 表示不检查该窗口，两个窗口不能同时为 0。规则绑定 CPA 凭证 ID，Token 刷新后继续生效。
 
-后台复用顶部已缓存的管理连接，通过 `/v8/management/requests/api-call` 查询 Codex 额度，Token 替换及账号代理出口由 CPA 处理。每个账号通常每分钟查询一次；用量响应头可提前更新。读数超过两分钟、缺少已配置窗口，或窗口已到重置时间但尚未确认新额度时，该账号等待复查。遇到管理认证错误时暂停整个查询队列，请在顶部重新连接；上游限流按 Retry-After 退避。
+后台复用顶部已缓存的管理连接，通过 `/v8/management/requests/api-call` 查询 Codex 额度，Token 替换及账号代理出口由 CPA 处理。每个账号通常每分钟查询一次；用量响应头可提前更新。首次使用或重连后先串行验证一次查询，再按已配置账号数量安排最多三批并发查询，最多 67 个在途请求，单次超时 20 秒，覆盖最多 200 个保护账号。读数超过两分钟、缺少已配置窗口，或窗口已到重置时间但尚未确认新额度时，该账号等待复查。遇到管理认证错误时取消其余查询、暂停整个队列，请在顶部重新连接；重连会取消旧查询并丢弃旧连接的结果。上游限流按 Retry-After 退避，期间保持阻断。
 
 任一窗口剩余小于等于下限，就从 CPA 调度候选中排除该凭证；两个窗口均复查通过后恢复。恢复另留 2 个百分点缓冲，最高 100%。没有重置前释放预留的策略，到达预计重置时间本身不会放行。插件不修改 CPA 的 `disabled` 字段，人工停用账号不会被自动启用，令牌刷新仍按原有逻辑运行。插件重启或重新配置后先复查额度。
 
@@ -61,6 +61,8 @@
 
 - 开启：手动与定时预热均遵守额度保护，受保护或额度未确认的账号记录为跳过，不计入失败。
 - 关闭：本插件发起的预热可以跳过保护、消耗保留额度；不会修改保护阈值或给普通请求授权。临时授权通过宿主内部 caller scope 绑定本次预热，结束即清除。
+
+额度查询的账号认证失败、CPA 管理认证失败和网络／接口错误均保持阻断；预热时分别显示“认证失败”“管理认证失败”或“额度查询失败”，计入失败并在整轮结束后按通知配置汇总。只有正常额度不足、等待首次复查或窗口重置确认才记为保护跳过，不触发失败通知。这里的 HTTP 状态属于额度查询，失败时不会继续发送模型请求。
 
 额度保护需要插件持续启用；停用或卸载插件会解除其调度排除。若同时使用其他调度插件，应让本插件先过滤候选。并发和在途请求、上游计数延迟及其他客户端消耗仍可能越过设置的比例，本功能不能提供上游额度的绝对硬下限。
 
@@ -72,7 +74,7 @@
 
 每分钟检查一次启用的 Codex 账号，按外层 access token 到期时间排队，串行调用 CPA 的单账号刷新接口。JWT `exp` 优先于文件的 `expired`；没有有效期或外层 refresh token 的账号跳过。成功后重新排期，临时失败退避，凭据失效停止重试；管理认证失败暂停队列，在顶部重新连接后恢复。重启后先核对最新凭据，不直接重放未确认请求。
 
-该功能依赖 CPA 的 `/v0/management/auth-files/refresh`，已核对 v8.0.43 源码。CPA 自身的后台和 401 刷新仍然生效，`auth-auto-refresh-workers` 不限制插件逐账号调用的并发。
+该功能依赖 CPA 保留兼容的 `/v0/management/auth-files/refresh`，已核对 v8.1.18 源码。CPA 自身的后台和 401 刷新仍然生效，`auth-auto-refresh-workers` 不限制插件逐账号调用的并发。明确失效的授权（包括 `token_revoked`、`invalid_client` 和需要重新登录的刷新错误）停止重试；更新凭据后重新排期。重连前的迟到认证错误不会重新暂停队列。
 
 “最近刷新”读取账号文件的外层 `last_refresh`，与插件的“最近尝试”分开展示。插件启用期间每分钟观察凭据变化，即使自动刷新关闭或后台连接未缓存，也会将检测到的更新写入插件运行日志和 UTC 归档，持久化去重；首次读取只建立基线。外部变化标记为“CPA 更新”，不推断自动或手动来源，也不导入 CPA 系统日志。
 
@@ -90,7 +92,7 @@ state_file: /CLIProxyAPI/plugins/data/codex-5h-reset/history.json
 
 ### 异常通知
 
-Webhook 和 Bark 地址留空即关闭。仅在整轮失败或定时任务无可用账号时汇总通知，正常轮次保持安静。
+Webhook 和 Bark 地址留空即关闭。整轮有失败（包括预热前的额度查询异常）或定时任务无可用账号时汇总通知，正常轮次与正常额度保护跳过保持安静。摘要列出最多五个失败账号及原因，其余数量提示在运行日志查看；每轮每个已配置渠道发送一次。
 
 - **Webhook**：支持 GET / POST / PUT / PATCH / DELETE，以及 JSON / Form / Text。认证填写在 `Authorization` 等请求头中，旧 Basic Auth 字段会自动转换。
 - **请求体模板**：支持 `{{notification}}`、`{{title}}`、`{{run_id}}`、`{{source}}`、`{{group}}`。JSON 变量放在字符串引号内；Form 使用值均为字符串的 JSON 对象；GET 不发送请求体。
@@ -122,8 +124,10 @@ node scripts/ui_settings_smoke.mjs
 node scripts/ui_quota_smoke.mjs
 mkdir -p dist
 go build -buildmode=c-shared -o dist/codex-5h-reset.dylib .
-python3 scripts/abi_smoke.py dist/codex-5h-reset.dylib 0.1.8
+python3 scripts/abi_smoke.py dist/codex-5h-reset.dylib 0.1.9
 python3 scripts/ui_server_smoke.py dist/codex-5h-reset.dylib
+# 指向本机编译的 CPA v8.1.18 可执行文件；使用隔离的临时配置和空账号目录。
+python3 scripts/cpa_host_smoke.py /path/to/cli-proxy-api dist/codex-5h-reset.dylib 0.1.9
 ```
 
 启动模拟页面：
@@ -134,6 +138,8 @@ python3 scripts/ui_test_server.py dist/codex-5h-reset.dylib
 
 使用模拟密钥 `test-management-key`；账号、模型请求和默认 Webhook 均为本地模拟数据。
 
+Linux 发布构建需要 Docker：`bash scripts/build_linux.sh 0.1.9`。脚本在 manylinux2014 中构建，检查最高 GLIBC 版本不超过 2.17，并实际加载动态库验证 ABI。
+
 </details>
 
-推送 `vX.Y.Z` 标签后，[发布工作流](.github/workflows/release.yml) 自动检查、构建并发布 Linux amd64 ZIP 和 `checksums.txt`；动态库位于 ZIP 根目录。管理接口实现见 [plugin.go](plugin.go)，打包脚本见 [scripts/package.py](scripts/package.py)。
+推送 `vX.Y.Z` 标签后，[发布工作流](.github/workflows/release.yml) 自动检查、构建，在 CPA v8.1.18 真实宿主中验证加载、管理鉴权、路由及热重配置，然后发布 Linux amd64 ZIP 和 `checksums.txt`；动态库位于 ZIP 根目录。管理接口实现见 [plugin.go](plugin.go)，打包脚本见 [scripts/package.py](scripts/package.py)。

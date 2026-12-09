@@ -19,7 +19,7 @@ const (
 	repository = "https://github.com/howiepu/codex-5h-reset"
 )
 
-var version = "0.1.8"
+var version = "0.1.9"
 
 type config struct {
 	Enabled               bool                 `yaml:"enabled" json:"enabled"`
