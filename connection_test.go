@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,36 @@ import (
 	"testing"
 	"time"
 )
+
+func TestReconnectDoesNotRestoreOldRefreshHold(t *testing.T) {
+	w, cfg, fixture := newRefreshFixture(t)
+	w.Stop()
+	fixture.auths = fixture.auths[:1]
+	started, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-release
+		rw.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer server.Close()
+	cfg.TokenRefreshURL = server.URL
+	w.cfg = cfg
+	go func() {
+		w.tokenRefreshCycle(context.Background(), cfg, time.Now())
+		close(done)
+	}()
+	<-started
+	body, _ := json.Marshal(map[string]string{"url": server.URL})
+	err := w.cacheConnection(managementRequest{Body: body, Headers: http.Header{"Authorization": {"Bearer " + cfg.TokenRefreshKey}}})
+	close(release)
+	<-done
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view := w.TokenRefreshStatus(); view.Error != "" {
+		t.Fatal("旧连接迟到的认证错误不得重新暂停刷新队列", view.Error)
+	}
+}
 
 func TestConnectionCacheWakeAndRestart(t *testing.T) {
 	w, cfg, fixture := newRefreshFixture(t)

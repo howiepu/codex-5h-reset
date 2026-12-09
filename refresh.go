@@ -369,6 +369,9 @@ func (w *warmer) tokenRefreshCycle(ctx context.Context, cfg config, now time.Tim
 	if ctx.Err() != nil || !cfg.Enabled {
 		return
 	}
+	w.mu.Lock()
+	connectionVersion := w.connectionVersion
+	w.mu.Unlock()
 	view, credentials := w.tokenRefreshPlan(cfg, now)
 	if credentials == nil || ctx.Err() != nil {
 		return
@@ -470,7 +473,7 @@ func (w *warmer) tokenRefreshCycle(ctx context.Context, cfg config, now time.Tim
 		if updated.Version != "" && updated.Message == "" {
 			journal.Observed[row.ID] = updated.observation()
 		}
-		if outcome.Hold {
+		if outcome.Hold && connectionVersion == w.connectionVersion {
 			journal.ServiceHash, journal.Hold = refreshServiceHash(cfg), record.Error
 		}
 		w.refreshActive = ""
@@ -530,9 +533,16 @@ func requestTokenRefresh(ctx context.Context, cfg config, auth authEntry) refres
 		return refreshOutcome{Error: "CPA 刷新接口不可用或发生重定向，队列已暂停；请检查后台管理地址和 CPA 版本", Hold: true}
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		lower := strings.ToLower(string(raw))
-		if strings.Contains(lower, "invalid_grant") || strings.Contains(lower, "refresh_token_reused") || strings.Contains(lower, "refresh_token_expired") || strings.Contains(lower, "refresh_token_invalidated") {
-			return refreshOutcome{Error: "账号刷新凭据已失效，请在 CPA 中重新登录该账号", Permanent: true}
+		var failure struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(raw, &failure) == nil {
+			lower := strings.ToLower(failure.Error)
+			for _, code := range []string{"invalid_grant", "refresh_token_reused", "refresh_token_expired", "refresh_token_invalidated", "token_revoked", "invalid_client", "requires sign-in", "refresh token expired"} {
+				if strings.Contains(lower, code) {
+					return refreshOutcome{Error: "账号刷新凭据已失效，请在 CPA 中重新登录该账号", Permanent: true}
+				}
+			}
 		}
 		return refreshOutcome{Error: fmt.Sprintf("CPA 刷新失败（HTTP %d），将退避重试", response.StatusCode)}
 	}

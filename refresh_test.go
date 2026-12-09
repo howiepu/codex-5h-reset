@@ -348,7 +348,7 @@ func TestRefreshRechecksCredentialsBeforeSending(t *testing.T) {
 }
 
 func TestRefreshBackoffAndPermanentFailure(t *testing.T) {
-	for _, kind := range []string{"temporary", "invalid_grant", "unauthorized", "short_validity", "unconfirmed"} {
+	for _, kind := range []string{"temporary", "invalid_grant", "token_revoked", "invalid_client", "requires sign-in", "refresh token expired", "unauthorized", "short_validity", "unconfirmed"} {
 		t.Run(kind, func(t *testing.T) {
 			w, cfg, f := newRefreshFixture(t)
 			f.auths = f.auths[1:2]
@@ -364,9 +364,9 @@ func TestRefreshBackoffAndPermanentFailure(t *testing.T) {
 						_, _ = rw.Write([]byte(`{"error":"response-secret-canary"}`))
 						return
 					}
-				case "invalid_grant":
+				case "invalid_grant", "token_revoked", "invalid_client", "requires sign-in", "refresh token expired":
 					rw.WriteHeader(500)
-					_, _ = rw.Write([]byte(`{"error":"invalid_grant response-secret-canary"}`))
+					_ = json.NewEncoder(rw).Encode(map[string]string{"error": kind + " response-secret-canary"})
 					return
 				case "unauthorized":
 					rw.WriteHeader(401)
