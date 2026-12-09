@@ -86,33 +86,35 @@ type status struct {
 }
 
 type warmer struct {
-	lifecycle     sync.Mutex
-	mu            sync.Mutex
-	host          hostFunc
-	cfg           config
-	initialized   bool
-	accepting     bool
-	running       bool
-	stop          chan struct{}
-	done          chan struct{}
-	runs          sync.WaitGroup
-	history       history
-	stateError    string
-	stateLocked   bool
-	active        *runJob
-	receipts      []*runJob
-	archiveError  string
-	archiveDay    string
-	refreshCancel context.CancelFunc
-	refreshDone   chan struct{}
-	refreshActive string
-	refreshWake   chan struct{}
-	quotaCancel   context.CancelFunc
-	quotaDone     chan struct{}
-	quotaWake     chan struct{}
-	quotaHold     string
-	quotaVerified map[string]bool
-	warmupScopes  map[string]string
+	lifecycle         sync.Mutex
+	mu                sync.Mutex
+	host              hostFunc
+	cfg               config
+	initialized       bool
+	accepting         bool
+	running           bool
+	stop              chan struct{}
+	done              chan struct{}
+	runs              sync.WaitGroup
+	history           history
+	stateError        string
+	stateLocked       bool
+	active            *runJob
+	receipts          []*runJob
+	archiveError      string
+	archiveDay        string
+	refreshCancel     context.CancelFunc
+	refreshDone       chan struct{}
+	refreshActive     string
+	refreshWake       chan struct{}
+	quotaCancel       context.CancelFunc
+	quotaDone         chan struct{}
+	quotaWake         chan struct{}
+	quotaHold         *quotaFetchError
+	quotaCycleCancel  context.CancelFunc
+	connectionVersion uint64
+	quotaVerified     map[string]bool
+	warmupScopes      map[string]string
 }
 
 func newWarmer(host hostFunc) *warmer {
@@ -142,7 +144,7 @@ func (w *warmer) Configure(cfg config) {
 	}
 	w.cfg, w.initialized, w.accepting = cfg, true, cfg.Enabled
 	w.quotaVerified = map[string]bool{}
-	w.quotaHold = ""
+	w.quotaHold = nil
 	w.archiveDay = ""
 	w.trimLogsLocked()
 	if cfg.Enabled {
@@ -269,8 +271,11 @@ func (w *warmer) warmOne(cfg config, auth authEntry) (r result) {
 		r.FinishedAt, r.DurationMS = &finished, finished.Sub(started).Milliseconds()
 	}()
 	if cfg.WarmupQuotaCheck {
-		if reason := w.quotaReason(auth.ID, started); reason != "" {
+		if reason, failure := w.quotaPreflight(auth.ID, started); reason != "" {
 			r.Status, r.ErrorKind, r.Error = "skipped", "quota_guard", reason
+			if failure != nil {
+				r.Status, r.ErrorKind, r.StatusCode = "failed", failure.Kind, failure.StatusCode
+			}
 			return r
 		}
 	}

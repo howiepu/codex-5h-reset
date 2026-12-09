@@ -324,7 +324,7 @@ const views = {
 };
 const eventNames = {"configuration.updated": "配置加载", "schedule.planned": "计划安排", "schedule.triggered": "定时触发", "schedule.skipped": "计划跳过", "warmup.started": "开始预热", "warmup.selection": "账号选择", "warmup.no_credentials": "无可用账号", "warmup.credential_started": "账号开始", "warmup.credential": "账号结果", "warmup.finished": "本轮结束", "notification.sent": "通知已发送", "notification.failed": "通知失败"};
 Object.assign(eventNames, {"token_refresh.started": "令牌刷新", "token_refresh.success": "令牌已更新", "token_refresh.failed": "令牌刷新异常", "token_refresh.observed": "CPA 凭据更新"});
-Object.assign(eventNames, {"quota_guard.paused": "额度保护", "quota_guard.recovered": "额度恢复"});
+Object.assign(eventNames, {"quota_guard.paused": "额度保护", "quota_guard.recovered": "额度恢复", "quota_guard.query_failed": "额度查询失败"});
 const fieldNames = {run_id: "轮次 ID", source: "触发来源", auth_id: "账号 ID", label: "账号名称", model: "模型", status_code: "HTTP 状态", success: "请求成功", duration_ms: "耗时（ms）", error_kind: "错误分类", auth_total: "凭证总数", codex_total: "Codex 账号数", selected_count: "本轮选择数", skipped_disabled: "跳过禁用数", skipped_missing_id: "跳过缺少 ID 数", reported_unavailable: "列表中 CPA 标记不可用数（可选，交 CPA 判断）", reported_inactive: "列表中 CPA 非 active 数（可选，交 CPA 判断）", credential_count: "本轮账号数", success_count: "成功数", failure_count: "失败数", skipped_count: "未发送数", schedule_id: "日程", scheduled_at: "计划时间", channel: "通知渠道"};
 Object.assign(fieldNames, {refresh_source: "刷新来源", refreshed_at: "最近刷新", expires_at: "令牌到期", planned_at: "计划刷新"});
 function showView(view) {
@@ -398,7 +398,7 @@ function table(target, headings, rows, keys = []) {
     td.dataset.label = headings[index]; content.classList.add("cell-content");
     if ((target === "logs" && index === 1) || (target === "results" && index === 2) || ((target === "tokenRefreshAccounts" || target === "quotaAccounts") && index === 3)) {
       content.classList.add("badge");
-      if (value === "error" || value === "失败") content.classList.add("error");
+      if (value === "error" || ["失败", "认证失败", "管理认证失败", "额度查询失败"].includes(value)) content.classList.add("error");
       else if (value === "warn" || value === "结果未确认" || value === "保护中") content.classList.add("warn");
     }
     td.append(content);
@@ -415,6 +415,7 @@ function duration(ms) { return ms < 1000 ? ms + " ms" : (ms / 1000).toFixed(1) +
 function sourceName(value) { return value === "manual" ? "手动预热" : value?.startsWith("schedule:") ? "定时 · " + value.slice(9) : value || "—"; }
 function resultName(r) {
   if (r.error_kind === "uncertain") return "结果未确认";
+  if (r.status === "failed") return {authorization: "认证失败", management_auth: "管理认证失败", quota_query: "额度查询失败"}[r.error_kind] || "失败";
   return {queued: "等待发送", running: "执行中", success: "成功", failed: "失败", stopped: "未发送", skipped: "额度保护跳过"}[r.status] || (r.success ? "成功" : "失败");
 }
 function renderControls() {
@@ -771,7 +772,8 @@ function renderQuotaStatus(data = {enabled: false, accounts: []}) {
   const labels = new Map(accounts.map(account => [account.id, account.label || account.name || account.id]));
   const remaining = window => window ? window.remaining.toFixed(2) + "%" : "未提供";
   const checked = value => value && !value.startsWith("0001-") ? formatTime(value, currentStatus?.configuration.timezone || "Asia/Singapore") : "尚未检查";
-  table("quotaAccounts", ["账号", "5 小时剩余", "周剩余", "保护状态", "最近检查", "说明"], (data.accounts || []).map(row => [labels.get(row.id) || row.id, remaining(row.five_hour), remaining(row.weekly), !data.enabled ? "未开启" : row.paused ? "保护中" : "可使用", checked(row.checked_at), [row.reason, row.error].filter(Boolean).join("；") || "—"]));
+  const state = row => !data.enabled ? "未开启" : row.error_kind ? ({authorization: "认证失败", management_auth: "管理认证失败"}[row.error_kind] || "额度查询失败") : row.paused ? "保护中" : "可使用";
+  table("quotaAccounts", ["账号", "5 小时剩余", "周剩余", "保护状态", "最近检查", "说明"], (data.accounts || []).map(row => [labels.get(row.id) || row.id, remaining(row.five_hour), remaining(row.weekly), state(row), checked(row.checked_at), [...new Set([row.reason, row.error].filter(Boolean))].join("；") || "—"]));
 }
 function fillQuotaConfig(cfg, fallback = {}) {
   if (quotaSettingsDirty) return;

@@ -14,11 +14,13 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 const quotaPollInterval = time.Minute
 const quotaMaxAge = 2 * time.Minute
+const quotaQueryTimeout = 20 * time.Second
 
 type quotaRule struct {
 	FiveHourMin float64 `yaml:"five_hour_min_remaining" json:"five_hour_min_remaining"`
@@ -32,13 +34,15 @@ type quotaWindow struct {
 }
 
 type quotaRecord struct {
-	FiveHour  *quotaWindow `json:"five_hour,omitempty"`
-	Weekly    *quotaWindow `json:"weekly,omitempty"`
-	Paused    bool         `json:"paused"`
-	Reason    string       `json:"reason,omitempty"`
-	Error     string       `json:"error,omitempty"`
-	CheckedAt time.Time    `json:"checked_at"`
-	NextCheck time.Time    `json:"next_check"`
+	FiveHour   *quotaWindow `json:"five_hour,omitempty"`
+	Weekly     *quotaWindow `json:"weekly,omitempty"`
+	Paused     bool         `json:"paused"`
+	Reason     string       `json:"reason,omitempty"`
+	Error      string       `json:"error,omitempty"`
+	ErrorKind  string       `json:"error_kind,omitempty"`
+	StatusCode int          `json:"status_code,omitempty"`
+	CheckedAt  time.Time    `json:"checked_at"`
+	NextCheck  time.Time    `json:"next_check"`
 }
 
 type quotaAccountStatus struct {
@@ -54,9 +58,11 @@ type quotaStatus struct {
 }
 
 type quotaFetchError struct {
-	Message string
-	Hold    bool
-	RetryAt time.Time
+	Message    string
+	Kind       string
+	StatusCode int
+	Hold       bool
+	RetryAt    time.Time
 }
 
 func (e *quotaFetchError) Error() string { return e.Message }
@@ -138,11 +144,14 @@ func (w *warmer) quotaReasonLocked(id string, now time.Time) string {
 	if !exists {
 		return ""
 	}
-	if w.quotaHold != "" {
-		return w.quotaHold
+	if w.quotaHold != nil {
+		return w.quotaHold.Message
 	}
 	if w.stateLocked || w.stateError != "" {
 		return "额度保护状态不可读写，等待恢复"
+	}
+	if failure := w.history.QuotaGuard[id].Error; failure != "" {
+		return failure
 	}
 	if !w.quotaVerified[id] {
 		return "等待本次启动或配置更新后的额度复查"
@@ -156,12 +165,41 @@ func (w *warmer) quotaReason(id string, now time.Time) string {
 	return w.quotaReasonLocked(id, now)
 }
 
+func (w *warmer) quotaPreflight(id string, now time.Time) (string, *quotaFetchError) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	reason := w.quotaReasonLocked(id, now)
+	if reason == "" {
+		return "", nil
+	}
+	if w.quotaHold != nil {
+		return reason, w.quotaHold
+	}
+	if w.stateLocked || w.stateError != "" {
+		return reason, &quotaFetchError{Message: reason, Kind: "quota_query"}
+	}
+	if record := w.history.QuotaGuard[id]; record.Error != "" {
+		kind := record.ErrorKind
+		if kind == "" {
+			kind = "quota_query"
+		}
+		return reason, &quotaFetchError{Message: reason, Kind: kind, StatusCode: record.StatusCode}
+	}
+	return reason, nil
+}
+
 func (w *warmer) quotaStatusLocked(now time.Time) quotaStatus {
-	view := quotaStatus{Enabled: w.accepting && w.cfg.QuotaGuardEnabled, Accounts: []quotaAccountStatus{}, Error: w.quotaHold}
+	view := quotaStatus{Enabled: w.accepting && w.cfg.QuotaGuardEnabled, Accounts: []quotaAccountStatus{}}
+	if w.quotaHold != nil {
+		view.Error = w.quotaHold.Message
+	}
 	for id, rule := range w.cfg.QuotaGuardAccounts {
 		record := w.history.QuotaGuard[id]
 		record.Reason = w.quotaReasonLocked(id, now)
 		record.Paused = record.Reason != ""
+		if w.quotaHold != nil {
+			record.ErrorKind, record.StatusCode = w.quotaHold.Kind, w.quotaHold.StatusCode
+		}
 		view.Accounts = append(view.Accounts, quotaAccountStatus{ID: id, quotaRecord: record, Rule: rule})
 	}
 	sort.Slice(view.Accounts, func(i, j int) bool { return view.Accounts[i].ID < view.Accounts[j].ID })
@@ -227,10 +265,21 @@ func mergeQuotaWindow(previous, next *quotaWindow) *quotaWindow {
 }
 
 func (w *warmer) storeQuota(id string, five, weekly *quotaWindow, checked time.Time, failure string, verified bool) {
+	var fetchError *quotaFetchError
+	if failure != "" {
+		fetchError = &quotaFetchError{Message: failure, Kind: "quota_query"}
+	}
 	w.mu.Lock()
+	entry, storageError := w.storeQuotaLocked(id, five, weekly, checked, fetchError, verified)
+	w.mu.Unlock()
+	if entry != nil {
+		w.emitLog(*entry, storageError)
+	}
+}
+
+func (w *warmer) storeQuotaLocked(id string, five, weekly *quotaWindow, checked time.Time, failure *quotaFetchError, verified bool) (*logEntry, string) {
 	if _, exists := w.cfg.QuotaGuardAccounts[id]; !exists || !w.accepting || !w.cfg.QuotaGuardEnabled {
-		w.mu.Unlock()
-		return
+		return nil, ""
 	}
 	if w.history.QuotaGuard == nil {
 		w.history.QuotaGuard = map[string]quotaRecord{}
@@ -239,38 +288,46 @@ func (w *warmer) storeQuota(id string, five, weekly *quotaWindow, checked time.T
 	previousReason := record.Reason
 	record.FiveHour, record.Weekly = mergeQuotaWindow(record.FiveHour, five), mergeQuotaWindow(record.Weekly, weekly)
 	if !checked.IsZero() {
-		if _, attempted := w.quotaVerified[id]; !attempted {
-			w.quotaVerified[id] = false
+		w.quotaVerified[id] = verified
+		record.CheckedAt, record.NextCheck, record.Error = checked, checked.Add(quotaPollInterval), ""
+		record.ErrorKind, record.StatusCode = "", 0
+		if failure != nil {
+			record.Error, record.ErrorKind, record.StatusCode = failure.Message, failure.Kind, failure.StatusCode
 		}
-		record.CheckedAt, record.NextCheck, record.Error = checked, checked.Add(quotaPollInterval), failure
 		for _, window := range []*quotaWindow{record.FiveHour, record.Weekly} {
 			if window != nil && window.ResetAt.After(checked) && window.ResetAt.Before(record.NextCheck) {
 				record.NextCheck = window.ResetAt.Add(2 * time.Second)
 			}
+		}
+		if failure != nil && failure.RetryAt.After(record.NextCheck) {
+			record.NextCheck = failure.RetryAt
 		}
 	}
 	if verified {
 		w.quotaVerified[id] = true
 	}
 	record.Reason = quotaBlockReason(record, w.cfg.QuotaGuardAccounts[id], time.Now())
+	if record.Error != "" {
+		record.Reason = record.Error
+	}
 	record.Paused = record.Reason != ""
 	w.history.QuotaGuard[id] = record
 	var entry *logEntry
 	storageError := ""
 	if previousReason != record.Reason {
-		event, message := "quota_guard.recovered", "额度复查通过，账号已解除保护"
+		level, event, message := "info", "quota_guard.recovered", "额度复查通过，账号已解除保护"
 		if record.Paused {
 			event, message = "quota_guard.paused", record.Reason
 		}
-		item := logEntry{Time: time.Now().UTC(), Level: "info", Event: event, Message: message, Fields: map[string]any{"auth_id": id}}
+		if record.Error != "" {
+			level, event = "warn", "quota_guard.query_failed"
+		}
+		item := logEntry{Time: time.Now().UTC(), Level: level, Event: event, Message: message, Fields: map[string]any{"auth_id": id, "error_kind": record.ErrorKind, "status_code": record.StatusCode}}
 		storageError, entry = w.logLocked(item), &item
 	} else {
 		w.persistLocked()
 	}
-	w.mu.Unlock()
-	if entry != nil {
-		w.emitLog(*entry, storageError)
-	}
+	return entry, storageError
 }
 
 func parseQuotaWindow(raw json.RawMessage, observed time.Time) (*quotaWindow, int, error) {
@@ -368,7 +425,7 @@ func (w *warmer) fetchQuota(ctx context.Context, connection managementConnection
 		return nil, nil, fmt.Errorf("CPA 账号缺少可确认的 ChatGPT account_id")
 	}
 	body, _ := json.Marshal(map[string]any{"auth_index": auth.AuthIndex, "method": "GET", "url": "https://chatgpt.com/backend-api/wham/usage", "header": map[string]string{"Authorization": "Bearer $TOKEN$", "Chatgpt-Account-Id": accountID, "User-Agent": "codex_cli_rs/0.101.0", "Accept": "application/json"}})
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, quotaQueryTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, connection.URL+"/v8/management/requests/api-call", bytes.NewReader(body))
 	if err != nil {
@@ -387,7 +444,11 @@ func (w *warmer) fetchQuota(ctx context.Context, connection managementConnection
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		if response.StatusCode == 401 || response.StatusCode == 403 || response.StatusCode == 404 {
-			return nil, nil, &quotaFetchError{Message: fmt.Sprintf("CPA 额度管理接口不可用（HTTP %d），后台查询已暂停；请在顶部重新连接并检查版本", response.StatusCode), Hold: true}
+			kind := "quota_query"
+			if response.StatusCode == 401 || response.StatusCode == 403 {
+				kind = "management_auth"
+			}
+			return nil, nil, &quotaFetchError{Message: fmt.Sprintf("CPA 额度管理接口不可用（HTTP %d），后台查询已暂停；请在顶部重新连接并检查版本", response.StatusCode), Kind: kind, StatusCode: response.StatusCode, Hold: true}
 		}
 		if response.StatusCode == 429 {
 			return nil, nil, &quotaFetchError{Message: "CPA 额度查询被限流，等待退避后复查", RetryAt: quotaRetryAt(response.Header, time.Now())}
@@ -403,6 +464,9 @@ func (w *warmer) fetchQuota(ctx context.Context, connection managementConnection
 		return nil, nil, fmt.Errorf("CPA 额度响应格式无效")
 	}
 	if result.StatusCode < 200 || result.StatusCode >= 300 {
+		if result.StatusCode == 401 || result.StatusCode == 403 {
+			return nil, nil, &quotaFetchError{Message: fmt.Sprintf("账号额度查询认证失败（HTTP %d），请检查 CPA 凭据与令牌刷新", result.StatusCode), Kind: "authorization", StatusCode: result.StatusCode}
+		}
 		if result.StatusCode == 429 {
 			return nil, nil, &quotaFetchError{Message: "上游额度接口被限流，等待退避后复查", RetryAt: quotaRetryAt(result.Header, time.Now())}
 		}
@@ -431,11 +495,16 @@ func (w *warmer) quotaCycle(ctx context.Context, cfg config, now time.Time) {
 		return
 	}
 	w.mu.Lock()
-	held := w.quotaHold != ""
-	w.mu.Unlock()
-	if held {
+	if w.quotaHold != nil {
+		w.mu.Unlock()
 		return
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	generation := w.connectionVersion
+	w.quotaCycleCancel = cancel
+	w.mu.Unlock()
+	defer cancel()
+
 	connection, connectionErr := readConnection(cfg.StateFile)
 	var listed struct {
 		Files []authEntry `json:"files"`
@@ -448,65 +517,98 @@ func (w *warmer) quotaCycle(ctx context.Context, cfg config, now time.Time) {
 		}
 	}
 	ids := make([]string, 0, len(cfg.QuotaGuardAccounts))
-	for id := range cfg.QuotaGuardAccounts {
-		ids = append(ids, id)
+	w.mu.Lock()
+	verifyConnection := true
+	for _, verified := range w.quotaVerified {
+		if verified {
+			verifyConnection = false
+			break
+		}
 	}
+	for id := range cfg.QuotaGuardAccounts {
+		next := w.history.QuotaGuard[id].NextCheck
+		if _, attempted := w.quotaVerified[id]; !attempted || !next.After(now) {
+			ids = append(ids, id)
+		}
+	}
+	w.mu.Unlock()
 	sort.Strings(ids)
-	for _, id := range ids {
+	check := func(id string) {
 		if ctx.Err() != nil {
 			return
-		}
-		w.mu.Lock()
-		next := w.history.QuotaGuard[id].NextCheck
-		_, attempted := w.quotaVerified[id]
-		w.mu.Unlock()
-		if attempted && next.After(now) {
-			continue
 		}
 		auth, exists := byID[id]
-		var failure error
+		var five, weekly *quotaWindow
+		var err error
 		switch {
 		case connectionErr != nil:
-			failure = connectionErr
+			err = connectionErr
 		case listErr != nil:
-			failure = fmt.Errorf("读取 CPA 账号列表失败")
+			err = fmt.Errorf("读取 CPA 账号列表失败")
 		case !exists:
-			failure = fmt.Errorf("CPA 中暂未发现该 Codex 账号")
+			err = fmt.Errorf("CPA 中暂未发现该 Codex 账号")
 		case auth.Disabled:
-			failure = fmt.Errorf("账号已在 CPA 停用，额度保护不会启用它")
+			err = fmt.Errorf("账号已在 CPA 停用，额度保护不会启用它")
+		default:
+			five, weekly, err = w.fetchQuota(ctx, connection, auth, time.Now())
 		}
-		if failure != nil {
-			w.storeQuota(id, nil, nil, now, failure.Error(), false)
-			continue
+		var failure *quotaFetchError
+		if err != nil {
+			if !errors.As(err, &failure) {
+				failure = &quotaFetchError{Message: err.Error(), Kind: "quota_query"}
+			} else if failure.Kind == "" {
+				failure.Kind = "quota_query"
+			}
 		}
-		started := time.Now()
-		five, weekly, err := w.fetchQuota(ctx, connection, auth, started)
-		if ctx.Err() != nil {
+		w.mu.Lock()
+		if ctx.Err() != nil || generation != w.connectionVersion {
+			w.mu.Unlock()
 			return
 		}
-		message := ""
-		if err != nil {
-			message = err.Error()
+		if failure != nil && failure.Hold {
+			w.quotaHold = failure
 		}
-		w.storeQuota(id, five, weekly, time.Now(), message, err == nil)
-		var fetchError *quotaFetchError
-		if errors.As(err, &fetchError) {
-			w.mu.Lock()
-			if fetchError.Hold {
-				w.quotaHold = fetchError.Message
-			}
-			if fetchError.RetryAt.After(time.Now()) {
-				record := w.history.QuotaGuard[id]
-				record.NextCheck = fetchError.RetryAt
-				w.history.QuotaGuard[id] = record
-				w.persistLocked()
-			}
-			w.mu.Unlock()
-			if fetchError.Hold {
-				return
-			}
+		entry, storageError := w.storeQuotaLocked(id, five, weekly, time.Now(), failure, err == nil)
+		w.mu.Unlock()
+		if failure != nil && failure.Hold {
+			cancel()
+		}
+		if entry != nil {
+			w.emitLog(*entry, storageError)
 		}
 	}
+	if len(ids) == 0 {
+		return
+	}
+	// 首次查询或重连后先确认管理认证，避免错误密钥并发耗尽失败次数。
+	if verifyConnection {
+		check(ids[0])
+		ids = ids[1:]
+		if len(ids) == 0 || ctx.Err() != nil {
+			return
+		}
+	}
+	// 剩余账号最多分三批；连同首次查询，20 秒超时下仍留有读数有效期余量。
+	jobs := make(chan string)
+	var workers sync.WaitGroup
+	for range min(len(ids), (len(cfg.QuotaGuardAccounts)+2)/3) {
+		workers.Go(func() {
+			for id := range jobs {
+				check(id)
+			}
+		})
+	}
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			break
+		}
+		select {
+		case jobs <- id:
+		case <-ctx.Done():
+		}
+	}
+	close(jobs)
+	workers.Wait()
 }
 
 func (w *warmer) observeQuotaUsage(raw []byte) error {

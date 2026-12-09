@@ -292,7 +292,7 @@ func TestQuotaManagementFailureStopsQueries(t *testing.T) {
 		t.Fatal("管理认证失败后应暂停整个队列", calls)
 	}
 	w.mu.Lock()
-	w.quotaHold = ""
+	w.quotaHold = nil
 	w.quotaVerified = map[string]bool{}
 	w.mu.Unlock()
 	denied = false

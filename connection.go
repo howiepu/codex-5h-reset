@@ -101,8 +101,12 @@ func (w *warmer) cacheConnection(req managementRequest) error {
 		return errors.New("后台连接缓存写入失败，请检查持久目录的权限和空间")
 	}
 	w.mu.Lock()
+	w.connectionVersion++
+	if w.quotaCycleCancel != nil {
+		w.quotaCycleCancel()
+	}
 	w.quotaVerified = map[string]bool{}
-	w.quotaHold = ""
+	w.quotaHold = nil
 	if journal := w.history.TokenRefresh; journal != nil && journal.Hold != "" {
 		journal.Hold = ""
 		w.persistLocked()

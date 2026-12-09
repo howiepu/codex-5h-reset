@@ -213,9 +213,18 @@ def main():
         protected = config + "quota_guard_enabled: true\nquota_guard_accounts: {a: {five_hour_min_remaining: 20, weekly_min_remaining: 10}}\n"
         registration = cpa.call("plugin.reconfigure", {"config_yaml": base64.b64encode(protected.encode()).decode()})
         assert registration["capabilities"]["scheduler"] and registration["capabilities"]["usage_plugin"]
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            quota = json.loads(cpa.management("GET", base + "/status")[1])["quota_guard"]["accounts"][0]
+            if quota.get("error_kind") == "quota_query":
+                break
+            time.sleep(0.01)
+        else:
+            raise AssertionError("缺少后台连接时应展示额度查询错误")
         before = len(cpa.requests)
         code, raw = cpa.management("POST", base + "/run", b'{"auth_ids":["a"]}')
-        assert code == 200 and json.loads(raw)["results"][0]["status"] == "skipped" and len(cpa.requests) == before
+        row = json.loads(raw)["results"][0]
+        assert code == 200 and row["status"] == "failed" and row["error_kind"] == "quota_query" and len(cpa.requests) == before
         cpa.call("plugin.reconfigure", {"config_yaml": base64.b64encode((protected + "warmup_quota_check: false\n").encode()).decode()})
         code, raw = cpa.management("POST", base + "/run", b'{"auth_ids":["a"]}')
         assert code == 200 and json.loads(raw)["results"][0]["success"] and len(cpa.requests) == before + 1

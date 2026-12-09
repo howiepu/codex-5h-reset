@@ -29,6 +29,20 @@ const context = vm.createContext({
   request: async (path, options) => { assert.equal(path, "/plugin/config"); saved.push(JSON.parse(options.body)); },
 });
 vm.runInContext(code, context);
+context.renderQuotaStatus({enabled: true, accounts: [
+  {id: "a", paused: true, error_kind: "authorization", reason: "认证失败", error: "认证失败"},
+  {id: "b", paused: true, error_kind: "management_auth"},
+  {id: "c", paused: true, error_kind: "quota_query"},
+  {id: "d", paused: true},
+]});
+assert.deepEqual(Array.from(tables.at(-1)[2], row => row[3]), ["认证失败", "管理认证失败", "额度查询失败", "保护中"]);
+assert.equal(tables.at(-1)[2][0][5], "认证失败", "同一错误说明不得重复展示");
+const resultCode = html.slice(html.indexOf("function resultName("), html.indexOf("function renderControls("));
+vm.runInContext(resultCode, context);
+assert.equal(context.resultName({status: "failed", error_kind: "authorization"}), "认证失败");
+assert.equal(context.resultName({status: "failed", error_kind: "management_auth"}), "管理认证失败");
+assert.equal(context.resultName({status: "failed", error_kind: "quota_query"}), "额度查询失败");
+assert.equal(context.resultName({status: "skipped", error_kind: "quota_guard"}), "额度保护跳过");
 context.fillQuotaConfig(original);
 const rows = nodes.get("quotaRules").children;
 assert.deepEqual(rows.map(row => row.dataset.id), ["a", "b", "disconnected"], "暂未连接的已有规则必须保留");

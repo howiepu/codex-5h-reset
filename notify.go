@@ -18,6 +18,7 @@ type notificationResult struct {
 func (w *warmer) notifyFailure(cfg config, job *runJob) {
 	w.mu.Lock()
 	p := job.progress
+	results := append([]result{}, job.results...)
 	w.mu.Unlock()
 	if p.Failed == 0 && p.Error == "" {
 		return
@@ -25,6 +26,24 @@ func (w *warmer) notifyFailure(cfg config, job *runJob) {
 	body := fmt.Sprintf("本轮 %d 成功、%d 失败、%d 未发送。", p.Succeeded, p.Failed, p.Skipped)
 	if p.Error != "" {
 		body += p.Error
+	}
+	reported := 0
+	for _, r := range results {
+		if r.Status != "failed" {
+			continue
+		}
+		label := r.Label
+		if label == "" {
+			label = r.AuthID
+		}
+		body += fmt.Sprintf("\n%s：%s", label, r.Error)
+		reported++
+		if reported == 5 {
+			break
+		}
+	}
+	if p.Failed > reported {
+		body += fmt.Sprintf("\n另有 %d 个失败账号，请查看运行日志。", p.Failed-reported)
 	}
 	payload, _ := json.Marshal(map[string]any{"title": pluginName + " 预热异常", "body": body, "group": pluginID, "run_id": p.ID, "source": p.Source})
 	for _, delivery := range sendNotifications(cfg, payload) {
