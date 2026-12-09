@@ -26,7 +26,7 @@
 
 ## 安装与使用
 
-运行于 CPA 插件宿主，接口与真实宿主兼容性以 **CPA v8.1.18** 验证；[Release](https://github.com/howiepu/codex-5h-reset/releases) 提供 **Linux amd64** 安装包。自 0.1.9 起，Linux 动态库使用与 CPA 默认 Linux 包一致的 **GLIBC 2.17** 构建基线；不支持 CPA 的 `no-plugin` 构建或 musl 环境。
+运行于 CPA 插件宿主，接口与真实宿主兼容性以 **CPA v8.1.18** 验证；[Release](https://github.com/howiepu/codex-5h-reset/releases) 提供 **Linux amd64** 安装包。自 0.1.10 起，Linux 动态库使用与 CPA 默认 Linux 包一致的 **GLIBC 2.17** 构建基线；不支持 CPA 的 `no-plugin` 构建或 musl 环境。
 
 1. 在 CPA 插件商店添加自定义源：
 
@@ -124,10 +124,10 @@ node scripts/ui_settings_smoke.mjs
 node scripts/ui_quota_smoke.mjs
 mkdir -p dist
 go build -buildmode=c-shared -o dist/codex-5h-reset.dylib .
-python3 scripts/abi_smoke.py dist/codex-5h-reset.dylib 0.1.9
+python3 scripts/abi_smoke.py dist/codex-5h-reset.dylib 0.1.10
 python3 scripts/ui_server_smoke.py dist/codex-5h-reset.dylib
 # 指向本机编译的 CPA v8.1.18 可执行文件；使用隔离的临时配置和空账号目录。
-python3 scripts/cpa_host_smoke.py /path/to/cli-proxy-api dist/codex-5h-reset.dylib 0.1.9
+python3 scripts/cpa_host_smoke.py /path/to/cli-proxy-api dist/codex-5h-reset.dylib 0.1.10
 ```
 
 启动模拟页面：
@@ -138,7 +138,7 @@ python3 scripts/ui_test_server.py dist/codex-5h-reset.dylib
 
 使用模拟密钥 `test-management-key`；账号、模型请求和默认 Webhook 均为本地模拟数据。
 
-Linux 发布构建需要 Docker：`bash scripts/build_linux.sh 0.1.9`。脚本在 manylinux2014 中构建，检查最高 GLIBC 版本不超过 2.17，并实际加载动态库验证 ABI。
+Linux 发布构建需要 Docker：`bash scripts/build_linux.sh 0.1.10`。脚本在 manylinux2014 中构建，检查最高 GLIBC 版本不超过 2.17，并实际加载动态库验证 ABI。
 
 </details>
 

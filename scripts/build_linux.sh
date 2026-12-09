@@ -4,6 +4,7 @@ set -euo pipefail
 plugin_version=${1:?请指定插件版本 X.Y.Z}
 python3 -c 'import re, sys; assert re.fullmatch(r"\d+\.\d+\.\d+", sys.argv[1]), "版本必须是 X.Y.Z"' "$plugin_version"
 project_dir=$(cd -- "$(dirname -- "$0")/.." && pwd)
+mkdir -p "$project_dir/dist"
 build_container="codex-5h-reset-build-$$"
 trap 'docker rm -f "$build_container" >/dev/null 2>&1 || true' EXIT
 
