@@ -510,7 +510,7 @@ var tokenRefreshClient = func() *http.Client {
 
 func requestTokenRefresh(ctx context.Context, cfg config, auth authEntry) refreshOutcome {
 	body, _ := json.Marshal(map[string]string{"name": auth.Name, "auth_index": auth.AuthIndex})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.TokenRefreshURL+"/v0/management/auth-files/refresh", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.TokenRefreshURL+"/v8/management/credentials/refresh", bytes.NewReader(body))
 	if err != nil {
 		return refreshOutcome{Error: "CPA 后台管理地址无效", Hold: true}
 	}

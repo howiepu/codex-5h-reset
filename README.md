@@ -49,6 +49,14 @@
 
 从原 Warmer 迁移时可沿用模型、固定消息、时区和日程；不要复制原插件的 `store` 来源字段，旧插件历史不会自动导入。“记住密钥”仅控制浏览器保存，默认只在当前标签页记住输入；后台连接另存于服务器缓存。
 
+### 管理接口与并发编辑
+
+从 v0.1.11 起，预热、令牌刷新和额度保护都通过 `/v8/management/config/plugins/configs/codex-5h-reset` 读取和保存。插件自己的管理接口和页面仍使用 CPA 支持的 `/v0/management/plugins/codex-5h-reset/` 和 `/v0/resource/plugins/codex-5h-reset/`。反向代理需放行以上路径，并透传 `ETag` 和 `If-Match`。
+
+保存只替换本插件的配置，保留 `enabled`、`priority`、`store` 等管理字段。版本号覆盖整个 CPA 配置文件，其他页面或服务修改配置也可能触发冲突。遇到 409 或 412 时，插件保留草稿且不会自动重试。先复制需要保留的内容，再点击“放弃未保存的更改并重新读取”核对最新配置。拿不到有效的 ETag 时，页面仍可查看状态，保存会被阻止。
+
+首次通过 v8 接口写入时，CPA 可能将配置文件规范化为新版布局并补充服务标识。升级前建议备份配置。详见 [CPA v8 管理接口说明](https://github.com/router-for-me/CLIProxyAPI/blob/v8.1.25/docs/management-api-v8.md)。
+
 ## 额度保护与预热检查
 
 额度保护需要 **CPA v8.1.4 或更新版本**，默认关闭。打开“额度保护”页，启用总开关、勾选目标账号，设置 5 小时及每周的最低剩余百分比后保存。支持 0～99%，0 表示不检查该窗口，两个窗口不能同时为 0。规则绑定 CPA 凭证 ID，Token 刷新后继续生效。
@@ -77,7 +85,7 @@
 
 每分钟检查一次启用的 Codex 账号，按外层 access token 到期时间排队，串行调用 CPA 的单账号刷新接口。JWT `exp` 优先于文件的 `expired`；没有有效期或外层 refresh token 的账号跳过。成功后重新排期，临时失败退避，凭据失效停止重试；管理认证失败暂停队列，在顶部重新连接后恢复。重启后先核对最新凭据，不直接重放未确认请求。
 
-该功能依赖 CPA 保留兼容的 `/v0/management/auth-files/refresh`，已核对 v8.1.18 源码。CPA 自身的后台和 401 刷新仍然生效，`auth-auto-refresh-workers` 不限制插件逐账号调用的并发。明确失效的授权（包括 `token_revoked`、`invalid_client` 和需要重新登录的刷新错误）停止重试；更新凭据后重新排期。重连前的迟到认证错误不会重新暂停队列。
+插件通过 `POST /v8/management/credentials/refresh` 逐账号请求 CPA 刷新，结果未确认时不切换到旧接口重发。CPA 自身的后台和 401 刷新仍然生效。明确失效的授权（包括 `token_revoked`、`invalid_client` 和需要重新登录的刷新错误）停止重试，更新凭据后重新排期。重连前的迟到认证错误不会重新暂停队列。
 
 “最近刷新”读取账号文件的外层 `last_refresh`，与插件的“最近尝试”分开展示。插件启用期间每分钟观察凭据变化，即使自动刷新关闭或后台连接未缓存，也会将检测到的更新写入插件运行日志和 UTC 归档，持久化去重；首次读取只建立基线。外部变化标记为“CPA 更新”，不推断自动或手动来源，也不导入 CPA 系统日志。
 
@@ -128,6 +136,7 @@ go test -race ./...
 go vet ./...
 python3 scripts/check_ui.py
 node scripts/ui_auth_smoke.mjs
+node scripts/ui_config_smoke.mjs
 node scripts/ui_settings_smoke.mjs
 node scripts/ui_quota_smoke.mjs
 mkdir -p dist

@@ -4,12 +4,14 @@ import vm from "node:vm";
 
 const html = fs.readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
 const models = html.slice(html.indexOf("function canWarm("), html.indexOf("function renderAccounts()"));
+const configIO = html.slice(html.indexOf("async function readPluginConfig()"), html.indexOf("function table("));
 const functions = html.slice(html.indexOf("function updatePromptMode()"), html.indexOf("function markDirty()"));
 const submit = html.slice(html.indexOf('$("settings").addEventListener("submit"'), html.indexOf("async function startManual("));
 const nodes = new Map(), saved = [], notificationRequests = [], refreshTables = [];
 let pending, waitNotification = Promise.resolve();
 const notificationResults = [{channel: "Webhook", success: true}, {channel: "Bark", success: false, error: "接收端返回 HTTP 401"}];
 const context = vm.createContext({
+  configPath: "/v8/management/config/plugins/configs/codex-5h-reset", configSaving: false, configETag: '"0"',
   configuration: null, settingsDirty: false, tokenSettingsDirty: false, tokenStatus: null, tokenRequest: undefined, currentStatus: null, accounts: [], base: "/plugin", URL, TextEncoder, btoa,
   document: {createElement: tag => ({tagName: tag, value: ""})},
   $: id => {
@@ -33,11 +35,14 @@ const context = vm.createContext({
       await waitNotification;
       return {results: notificationResults};
     }
-    assert.equal(path, "/plugin/config"); assert.equal(options.method, "PUT");
+    assert.equal(path, "/v8/management/config/plugins/configs/codex-5h-reset"); assert.equal(options.method, "PUT");
+    assert.equal(options.headers["If-Match"], JSON.stringify(String(saved.length)));
     saved.push(JSON.parse(options.body));
+    return {data: {status: "ok"}, etag: JSON.stringify(String(saved.length))};
   },
 });
-vm.runInContext(models + functions + submit, context);
+vm.runInContext(configIO + models + functions + submit, context);
+context.$("configConflict").hidden = true;
 const original = {
   enabled: true, priority: 7, store: {repository: "test-source"}, warmup_quota_check: true,
   model: "test-model", prompt: "keep this fixed message", timezone: "Asia/Singapore",

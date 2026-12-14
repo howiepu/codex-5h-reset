@@ -28,7 +28,7 @@ schedules:
     enabled: true
 max_log_entries: 200
 history_retention_days: 30
-# 令牌刷新独立于模型预热；默认关闭，提前 120 小时（5 天），串行调用 CPA 原生刷新接口。
+# 令牌刷新独立于模型预热，默认关闭，提前 120 小时（5 天）串行调用 /v8/management/credentials/refresh。
 token_refresh_enabled: false
 token_refresh_before_hours: 120
 # 复用页面顶部连接；后台连接缓存于 state_file + ".connection.json"（权限 0600）。

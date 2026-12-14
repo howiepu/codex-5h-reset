@@ -52,23 +52,26 @@ with tempfile.TemporaryDirectory(prefix="codex-5h-reset-cpa-") as temp:
         try:
             base = f"http://127.0.0.1:{port}"
             api = "/v0/management/plugins/codex-5h-reset"
+            config_path = "/v8/management/config/plugins/configs/codex-5h-reset"
 
-            def call(path, body=None, method=None, authenticated=True):
+            def call(path, body=None, method=None, authenticated=True, if_match=None):
                 headers = {"Content-Type": "application/json"}
+                if if_match:
+                    headers["If-Match"] = if_match
                 if authenticated:
                     headers["Authorization"] = "Bearer local-host-smoke-key"
                 request = Request(base + path, data=json.dumps(body).encode() if body is not None else None,
                                   headers=headers, method=method)
                 try:
                     with urlopen(request, timeout=3) as response:
-                        return response.status, response.read()
+                        return response.status, response.read(), response.headers.get("ETag")
                 except HTTPError as error:
-                    return error.code, error.read()
+                    return error.code, error.read(), error.headers.get("ETag")
 
             deadline = time.monotonic() + 20
             while True:
                 try:
-                    code, raw = call(api + "/status")
+                    code, raw, _ = call(api + "/status")
                     if code == 200:
                         break
                 except (URLError, TimeoutError):
@@ -82,32 +85,42 @@ with tempfile.TemporaryDirectory(prefix="codex-5h-reset-cpa-") as temp:
             assert status["quota_guard"]["enabled"] and not status["running"], status
             assert not status["history"].get("last_run"), "启动不得补发预热"
             assert call(api + "/status", authenticated=False)[0] == 401
-            code, resource = call("/v0/resource/plugins/codex-5h-reset/status", authenticated=False)
-            assert code == 200 and b"<html" in resource
+            code, resource, _ = call("/v0/resource/plugins/codex-5h-reset/status", authenticated=False)
+            assert code == 200 and b"<html" in resource and config_path.encode() in resource
             for path, field in (("/accounts", "accounts"), ("/token-refresh", "accounts"), ("/logs", "logs")):
-                code, raw = call(api + path)
+                code, raw, _ = call(api + path)
                 assert code == 200 and isinstance(json.loads(raw)[field], list), (path, code)
-            code, raw = call("/v8/management/config/server")
+            code, raw, _ = call("/v8/management/config/server")
             assert code == 200 and json.loads(raw)["port"] == port
-            code, raw = call(api + "/config")
-            assert code == 200
-            plugin_config = json.loads(raw)
+            # 空凭证目录中只能命中缺失账号分支，区分路由缺失和凭证缺失。
+            code, raw, _ = call("/v8/management/credentials/refresh", {"name": "missing.json", "auth_index": "missing"}, "POST")
+            assert code == 404 and json.loads(raw)["error"] == "auth file not found"
             deadline = time.monotonic() + 20
             # HTTP 监听早于配置监听器就绪，等待宿主完整启动后再保存。
             while "file watcher started for config" not in log_file.read_text():
                 assert process.poll() is None and time.monotonic() < deadline, "CPA 配置监听器未就绪"
                 time.sleep(0.1)
+            code, raw, etag = call(config_path)
+            assert code == 200 and etag and etag.startswith('"')
+            plugin_config = json.loads(raw)
+            assert plugin_config["enabled"] and plugin_config["schedules"] == []
             for enabled in (False, True):
+                old_etag = etag
                 plugin_config["quota_guard_enabled"] = enabled
-                assert call(api + "/config", plugin_config, "PUT")[0] == 200
+                code, raw, etag = call(config_path, plugin_config, "PUT", if_match=old_etag)
+                assert code == 200 and json.loads(raw)["status"] == "ok" and etag and etag != old_etag, (code, raw)
+                stale = {**plugin_config, "quota_guard_enabled": not enabled}
+                assert call(config_path, stale, "PUT", if_match=old_etag)[0] == 412
+                code, raw, current_etag = call(config_path)
+                assert code == 200 and current_etag == etag and json.loads(raw) == plugin_config
                 deadline = time.monotonic() + 10
                 while True:
-                    code, raw = call(api + "/status")
+                    code, raw, _ = call(api + "/status")
                     if code == 200 and json.loads(raw)["quota_guard"]["enabled"] == enabled:
                         break
                     assert time.monotonic() < deadline, "CPA 热重配置未生效"
                     time.sleep(0.1)
-            print("真实 CPA 宿主验证通过：插件加载、管理鉴权、公开页面、后台路由及额度保护热重配置。")
+            print("真实 CPA 宿主验证通过：加载、鉴权、插件路由、v8 凭证接口、条件写入与额度保护热重配置。")
         except BaseException:
             print(log_file.read_text()[-6000:])
             raise

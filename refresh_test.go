@@ -264,7 +264,7 @@ func TestRefreshQueueSerialAndReschedule(t *testing.T) {
 	var calls []string
 	var active, peak atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		if r.Method != "POST" || r.URL.Path != "/v0/management/auth-files/refresh" || r.Header.Get("Authorization") != "Bearer management-canary" {
+		if r.Method != "POST" || r.URL.Path != "/v8/management/credentials/refresh" || r.Header.Get("Authorization") != "Bearer management-canary" {
 			t.Error("应只调用带管理认证的 CPA 原生刷新接口")
 		}
 		var body map[string]string

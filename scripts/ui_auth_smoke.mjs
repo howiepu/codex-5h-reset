@@ -3,12 +3,15 @@ import fs from "node:fs";
 import vm from "node:vm";
 
 const html = fs.readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
-const load = html.slice(html.indexOf("async function loadAll()"), html.indexOf("async function action("));
+const load = html.slice(html.indexOf("async function readPluginConfig()"), html.indexOf("function table("))
+  + html.slice(html.indexOf("async function loadAll("), html.indexOf("async function action("));
+const configPath = "/v8/management/config/plugins/configs/codex-5h-reset";
 for (const code of [401, 403, 200]) {
   const paths = [];
   const nodes = new Map();
   const context = vm.createContext({
     base: "/plugin",
+    configPath, configuration: null, configSaving: false, settingsDirty: false, tokenSettingsDirty: false, quotaSettingsDirty: false, accountNameDrafts: null,
     activeView: "logs",
     connected: false,
     $: id => {
@@ -18,6 +21,7 @@ for (const code of [401, 403, 200]) {
     request: async path => {
       paths.push(path);
       if (code !== 200) throw Object.assign(new Error("denied"), {status: code});
+      if (path === configPath) return {data: {}, etag: '"version"'};
       return {configuration: {}, accounts: [], logs: []};
     },
     renderStatus() {}, fillConfig() {}, fillQuotaConfig() {}, renderAccounts() {}, renderLogs() {}, schedulePoll() {},
@@ -26,7 +30,7 @@ for (const code of [401, 403, 200]) {
   vm.runInContext(load, context);
   if (code === 200) {
     await context.loadAll();
-    assert.deepEqual(paths, ["/plugin/status", "/plugin/config", "/plugin/accounts", "/plugin/logs"]);
+    assert.deepEqual(paths, ["/plugin/status", configPath, "/plugin/accounts", "/plugin/logs"]);
     assert.equal(context.connected, true);
   } else {
     await assert.rejects(context.loadAll(), error => error.status === code);

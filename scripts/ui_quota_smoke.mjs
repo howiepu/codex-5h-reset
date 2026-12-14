@@ -4,6 +4,7 @@ import vm from "node:vm";
 
 const html = fs.readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
 const code = html.slice(html.indexOf("function renderQuotaStatus("), html.indexOf("async function startManual("));
+const configIO = html.slice(html.indexOf("async function readPluginConfig()"), html.indexOf("function table("));
 class Element {
   constructor(tag = "div") { this.tagName = tag; this.children = []; this.dataset = {}; this.listeners = {}; this.checked = false; this.value = ""; }
   append(...nodes) { this.children.push(...nodes); }
@@ -20,15 +21,22 @@ const nodes = new Map(), saved = [], tables = [];
 let pending;
 const original = {enabled: true, priority: 7, model: "existing-model", warmup_quota_check: false, token_refresh_enabled: true, quota_guard_enabled: true, quota_guard_accounts: {a: {five_hour_min_remaining: 20, weekly_min_remaining: 10}, disconnected: {five_hour_min_remaining: 0, weekly_min_remaining: 15}}};
 const context = vm.createContext({
+  configPath: "/v8/management/config/plugins/configs/codex-5h-reset", configSaving: false, configETag: '"0"',
   accounts: [{id: "a", label: "账号 A"}, {id: "b", label: "账号 B"}], connected: true, quotaSettingsDirty: false,
   currentStatus: {configuration: {timezone: "Asia/Singapore"}}, configuration: original, base: "/plugin",
   $: id => { if (!nodes.has(id)) nodes.set(id, new Element()); return nodes.get(id); },
   document: {createElement: tag => new Element(tag), createTextNode: text => text},
   table: (...args) => tables.push(args), formatTime: value => value,
   action: (_button, _message, fn) => { pending = fn(); }, notice() {}, refreshStatus: async () => {},
-  request: async (path, options) => { assert.equal(path, "/plugin/config"); saved.push(JSON.parse(options.body)); },
+  request: async (path, options) => {
+    assert.equal(path, "/v8/management/config/plugins/configs/codex-5h-reset");
+    assert.equal(options.method, "PUT"); assert.equal(options.headers["If-Match"], JSON.stringify(String(saved.length)));
+    saved.push(JSON.parse(options.body));
+    return {data: {status: "ok"}, etag: JSON.stringify(String(saved.length))};
+  },
 });
-vm.runInContext(code, context);
+vm.runInContext(configIO + code, context);
+context.$("configConflict").hidden = true;
 context.accounts.push({id: "key", account_type: "api_key"});
 context.renderQuotaStatus({enabled: true, accounts: [
   {id: "a", paused: true, error_kind: "authorization", reason: "认证失败", error: "认证失败"},

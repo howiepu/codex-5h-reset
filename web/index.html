@@ -212,6 +212,10 @@
     </form>
   </details>
   <div id="notice" role="status" aria-live="polite">请先连接 CPA</div>
+  <div id="configConflict" class="notification-feedback error" role="alert" hidden>
+    CPA 配置已被其他页面或服务修改。当前输入已保留，请先复制需要保留的内容。
+    <button id="reloadConfig" type="button">放弃未保存的更改并重新读取</button>
+  </div>
   <section id="runProgress" class="card" aria-label="本轮进度" hidden><div class="row"><strong id="progressTitle">本轮进度</strong><span id="progressCount" class="badge"></span></div><progress id="progressBar" aria-label="已完成账号数量" max="1" value="0"></progress><p id="progressMessage" class="muted"></p></section>
   <nav class="menu" aria-label="插件菜单">
     <button id="tab-logs" type="button" data-view="logs" aria-controls="view-logs" aria-current="page"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8m-8 4h5"/></svg>运行日志</button>
@@ -308,6 +312,8 @@
 <script>
 "use strict";
 const base = "/v0/management/plugins/codex-5h-reset";
+const configPath = "/v8/management/config/plugins/configs/codex-5h-reset";
+let configETag = "", configSaving = false;
 const storageKey = "codex-5h-reset.management-key";
 const $ = id => document.getElementById(id);
 let configuration = null, currentStatus = null, connected = false, submitting = false, settingsDirty = false;
@@ -352,19 +358,24 @@ function rememberKey() {
 }
 $("remember").addEventListener("change", rememberKey);
 function notice(text, error = false) { $("notice").textContent = text; $("notice").className = error ? "error" : ""; }
-async function request(path, options = {}) {
+async function request(path, options = {}, includeETag = false) {
   const key = $("key").value.trim();
   if (!key) throw new Error("请输入 CPA 管理密钥");
   rememberKey();
   const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 15000);
   try {
-    const headers = new Headers({Authorization: "Bearer " + key});
+    const headers = new Headers(options.headers);
+    headers.set("Authorization", "Bearer " + key);
     if (options.body) headers.set("Content-Type", "application/json");
     const response = await fetch(path, {...options, headers, signal: controller.signal, cache: "no-store", credentials: "same-origin"});
     const text = await response.text();
     let data;
-    try { data = JSON.parse(text); } catch (_) { throw new Error("CPA 返回非 JSON 响应，HTTP " + response.status); }
+    try { data = JSON.parse(text); } catch (_) {
+      if (response.ok) throw new Error("CPA 返回非 JSON 响应，HTTP " + response.status);
+      data = {};
+    }
     if (!response.ok) {
+      data ||= {};
       if (response.status === 401 || response.status === 403) {
         connected = false; clearTimeout(pollTimer); renderControls(); $("connection").open = true; $("settingsFields").disabled = true; $("tokenRefreshFields").disabled = true; $("quotaFields").disabled = true;
         if (response.status === 401) {
@@ -373,13 +384,54 @@ async function request(path, options = {}) {
       }
       const denied = response.status === 401 ? "CPA 管理密钥无效，请重新输入。" : response.status === 403 ? "CPA 拒绝管理访问：" + (data.message || data.error || "请检查访问限制") : "";
       const error = new Error(denied || data.error || data.message || ("请求失败，HTTP " + response.status));
-      error.status = response.status; throw error;
+      error.status = response.status; error.code = data.error; throw error;
     }
-    return data;
+    return includeETag ? {data, etag: response.headers.get("ETag") || ""} : data;
   } catch (error) {
     if (error.name === "AbortError") throw new Error("连接 CPA 超时，请刷新状态确认执行情况。");
     throw error;
   } finally { clearTimeout(timer); }
+}
+async function readPluginConfig() {
+  const missing = error => error.status === 404 && error.code === "not_found";
+  let snapshot;
+  try {
+    snapshot = await request(configPath, {}, true);
+  } catch (error) {
+    if (!missing(error)) throw error;
+    // 未配置的路径没有 ETag。先取同一配置文件的版本，再确认期间没有人创建配置。
+    const {etag} = await request("/v8/management/config/server", {}, true);
+    try {
+      snapshot = await request(configPath, {}, true);
+    } catch (again) {
+      if (!missing(again)) throw again;
+      return {data: {}, etag};
+    }
+  }
+  snapshot.data ??= {};
+  if (typeof snapshot.data !== "object" || Array.isArray(snapshot.data)) throw new Error("CPA 插件配置格式异常，已停止加载。");
+  return snapshot;
+}
+function configChanged() {
+  $("configConflict").hidden = false;
+  return new Error("CPA 配置版本已变化，未覆盖服务器配置。");
+}
+function hasDraft() { return settingsDirty || tokenSettingsDirty || quotaSettingsDirty; }
+async function savePluginConfig(cfg) {
+  if (configSaving) throw new Error("正在保存其他设置，请稍后再试。");
+  if (!$("configConflict").hidden) throw configChanged();
+  if (!/^"[^"]+"$/.test(configETag)) throw new Error("缺少 CPA 配置版本，保存已暂停。请检查代理是否保留 ETag 并重新读取。");
+  configSaving = true;
+  try {
+    // PUT 仅替换当前插件，保留其余管理字段，同时允许删除已取消的账号规则。
+    const {data, etag} = await request(configPath, {method: "PUT", headers: {"If-Match": configETag}, body: JSON.stringify(cfg)}, true);
+    if (data?.status !== "ok") throw new Error("CPA 未确认保存结果，请重新读取配置。");
+    configuration = cfg;
+    configETag = etag;
+  } catch (error) {
+    if (error.status === 409 || error.status === 412) throw configChanged();
+    throw error;
+  } finally { configSaving = false; }
 }
 function table(target, headings, rows, keys = []) {
   const container = $(target); container.replaceChildren();
@@ -688,13 +740,21 @@ async function refreshStatus() {
   })();
   return statusRequest;
 }
-async function loadAll() {
+async function loadAll(discardDrafts = false) {
+  const before = configuration;
   const day = $("logDay").value;
   // 先验证一次鉴权，避免错误密钥并发消耗 CPA 的失败次数。
   const data = await request(base + "/status");
-  const [cfg, listed, logs] = await Promise.all([request(base + "/config"), request(base + "/accounts"), request(base + "/logs" + (day ? "?day=" + encodeURIComponent(day) : ""))]);
-  connected = true; renderStatus(data); fillConfig(cfg, data.configuration);
-  accounts = listed.accounts || []; logEntries = logs.logs || []; renderAccounts(); renderLogs(); fillQuotaConfig(cfg, data.configuration);
+  const [{data: cfg, etag}, listed, logs] = await Promise.all([readPluginConfig(), request(base + "/accounts"), request(base + "/logs" + (day ? "?day=" + encodeURIComponent(day) : ""))]);
+  if (configSaving || configuration !== before) throw new Error("配置正在更新，请稍后刷新。");
+  if (!discardDrafts && hasDraft() && (etag !== configETag || !$("configConflict").hidden)) throw configChanged();
+  if (discardDrafts) {
+    settingsDirty = tokenSettingsDirty = quotaSettingsDirty = false;
+  }
+  configETag = etag;
+  $("configConflict").hidden = true;
+  connected = true; accounts = listed.accounts || []; fillConfig(cfg, data.configuration); renderStatus(data);
+  logEntries = logs.logs || []; renderAccounts(); renderLogs(); fillQuotaConfig(cfg, data.configuration);
   $("connectionState").textContent = "已连接 CPA"; $("settingsFields").disabled = false; $("tokenRefreshFields").disabled = false; $("refresh").disabled = false;
   if (activeView === "tokens") await loadTokenRefresh();
   document.querySelectorAll("[data-needs-connection]").forEach(node => { node.hidden = true; }); schedulePoll();
@@ -728,7 +788,8 @@ async function connect() {
   }
 }
 $("connectionForm").addEventListener("submit", event => { event.preventDefault(); void action($("load"), "正在连接…", connect); });
-$("refresh").addEventListener("click", () => action($("refresh"), "正在刷新…", async () => { await loadAll(); notice(settingsDirty ? "状态已刷新，未保存的配置仍保留。" : "账号、状态与日志已更新。"); }));
+$("refresh").addEventListener("click", () => action($("refresh"), "正在刷新…", async () => { await loadAll(); notice(hasDraft() ? "状态已刷新，未保存的配置仍保留。" : "账号、状态与日志已更新。"); }));
+$("reloadConfig").addEventListener("click", () => action($("reloadConfig"), "正在重新读取配置…", async () => { await loadAll(true); notice("已载入 CPA 最新配置。"); }));
 $("add").addEventListener("click", () => { addSchedule(); markDirty(); });
 $("settings").addEventListener("submit", event => {
   event.preventDefault();
@@ -739,8 +800,8 @@ $("settings").addEventListener("submit", event => {
     delete cfg.token_refresh_management_key; delete cfg.token_refresh_management_url;
     cfg.schedules = Array.from($("schedules").children, row => ({id: row.querySelector('[data-field="id"]').value.trim(), at: row.querySelector('[data-field="at"]').value, enabled: row.querySelector('[data-field="enabled"]').checked}));
     validateConfig(cfg);
-    await request(base + "/config", {method: "PUT", body: JSON.stringify(cfg)});
-    configuration = cfg; settingsDirty = false; $("saveHint").textContent = "已保存";
+    await savePluginConfig(cfg);
+    settingsDirty = false; $("saveHint").textContent = "已保存";
     await refreshStatus(); notice("配置已保存并应用。");
   });
 });
@@ -764,8 +825,8 @@ $("tokenRefreshSettings").addEventListener("submit", event => {
     if (!configuration) throw new Error("请先连接并读取配置");
     const cfg = {...configuration, ...readTokenRefreshConfig()};
     delete cfg.token_refresh_management_key; delete cfg.token_refresh_management_url;
-    await request(base + "/config", {method: "PUT", body: JSON.stringify(cfg)});
-    configuration = cfg; tokenSettingsDirty = false; $("tokenSaveHint").textContent = "已保存";
+    await savePluginConfig(cfg);
+    tokenSettingsDirty = false; $("tokenSaveHint").textContent = "已保存";
     await loadTokenRefresh(); notice(cfg.token_refresh_enabled ? "自动刷新已开启" : "自动刷新已关闭");
   });
 });
@@ -820,7 +881,7 @@ function readQuotaRules() {
   const rules = {};
   for (const row of $("quotaRules").children) {
     if (!row.querySelector('[data-field="enabled"]').checked) continue;
-    const rule = {};
+    const rule = {...configuration?.quota_guard_accounts?.[row.dataset.id]};
     for (const field of ["five_hour_min_remaining", "weekly_min_remaining"]) {
       const value = row.querySelector('[data-field="' + field + '"]').value;
       if (value.trim() === "" || !Number.isFinite(Number(value)) || Number(value) < 0 || Number(value) > 99) throw new Error("额度下限必须在 0 到 99% 之间");
@@ -838,8 +899,8 @@ $("quotaSettings").addEventListener("submit", event => {
   action($("saveQuota"), "正在保存额度保护…", async () => {
     if (!configuration) throw new Error("请先连接并读取配置");
     const cfg = {...configuration, quota_guard_enabled: $("quotaEnabled").checked, quota_guard_accounts: readQuotaRules()};
-    await request(base + "/config", {method: "PUT", body: JSON.stringify(cfg)});
-    configuration = cfg; quotaSettingsDirty = false; $("quotaSaveHint").textContent = "已保存";
+    await savePluginConfig(cfg);
+    quotaSettingsDirty = false; $("quotaSaveHint").textContent = "已保存";
     await refreshStatus(); notice("额度保护已保存，后台将重新确认额度。");
   });
 });

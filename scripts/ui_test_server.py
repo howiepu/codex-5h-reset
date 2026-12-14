@@ -2,11 +2,13 @@
 """本地 UI 测试宿主：模拟账号与超长日志，不发送真实请求。"""
 import argparse
 import base64
+import hashlib
 import json
 import tempfile
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Lock
 from urllib.parse import parse_qs, urlsplit
 
 from abi_smoke import FakeCPA
@@ -43,6 +45,13 @@ config = {
     "notify_webhook_headers": {"Authorization": "Bearer local-preview-only"},
     "notify_webhook_body": '{\n  "body": "{{notification}}",\n  "format": "text"\n}',
 }
+
+
+config_lock = Lock()
+
+
+def config_etag():
+    return '"' + hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest() + '"'
 
 
 def configure():
@@ -92,7 +101,7 @@ class Handler(BaseHTTPRequestHandler):
             usage = {"rate_limit": {"primary_window": {"used_percent": 85 if id_ == "a" else 40, "limit_window_seconds": 18000, "reset_at": int((now + timedelta(hours=2)).timestamp())}, "secondary_window": {"used_percent": 30, "limit_window_seconds": 604800, "reset_at": int((now + timedelta(days=4)).timestamp())}}}
             self.send(200, json.dumps({"status_code": 200, "body": json.dumps(usage)}).encode())
             return
-        if parsed.path == "/v0/management/auth-files/refresh" and self.command == "POST":
+        if parsed.path == "/v8/management/credentials/refresh" and self.command == "POST":
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
             id_ = body["auth_index"]
             assert body["name"] == id_ + ".json" and id_ in cpa.credentials
@@ -101,24 +110,31 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, b'{"ok":true}')
             print("本地模拟 CPA 已刷新账号令牌；未访问真实账号", flush=True)
             return
-        if self.path.endswith("/config"):
+        if parsed.path == "/v8/management/config/plugins/configs/codex-5h-reset":
             if self.command == "GET":
-                self.send(200, json.dumps(config).encode())
+                with config_lock:
+                    self.send(200, json.dumps(config).encode(), etag=config_etag())
                 return
             if self.command == "PUT":
                 updated = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
-                assert updated["priority"] == 7 and updated["store"] == config["store"] and updated["enabled"] is True, "CPA 管理字段被覆盖"
-                config = updated
-                configure()
-                self.send(200, b'{"status":"ok"}')
+                with config_lock:
+                    if self.headers.get("If-Match") != config_etag():
+                        self.send(412, b'{"error":"precondition_failed"}', etag=config_etag())
+                        return
+                    assert updated["priority"] == 7 and updated["store"] == config["store"] and updated["enabled"] is True, "CPA 管理字段被覆盖"
+                    config = updated
+                    configure()
+                    self.send(200, b'{"status":"ok"}', etag=config_etag())
                 print("UI 保存通过：enabled、priority、store 均保留", flush=True)
                 return
         request_body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         code, body = cpa.management(self.command, parsed.path, request_body, parse_qs(parsed.query), {key.title(): [value] for key, value in self.headers.items()})
         self.send(code, body, "text/html" if body.startswith(b"<!doctype") else "application/json")
 
-    def send(self, code, body, content_type="application/json"):
+    def send(self, code, body, content_type="application/json", etag=None):
         self.send_response(code)
+        if etag:
+            self.send_header("ETag", etag)
         self.send_header("Content-Type", content_type + "; charset=utf-8")
         self.end_headers()
         self.wfile.write(body)

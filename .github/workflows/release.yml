@@ -30,6 +30,7 @@ jobs:
         run: |
           python3 scripts/check_ui.py
           node scripts/ui_auth_smoke.mjs
+          node scripts/ui_config_smoke.mjs
           node scripts/ui_settings_smoke.mjs
           node scripts/ui_quota_smoke.mjs
       - name: Build GLIBC 2.17 library and verify native ABI

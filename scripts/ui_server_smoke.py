@@ -10,6 +10,7 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 parser = argparse.ArgumentParser(description=__doc__)
@@ -39,7 +40,10 @@ try:
 
     with urlopen(base + "/v0/resource/plugins/codex-5h-reset/status", timeout=2) as response:
         assert response.status == 200 and b"<html" in response.read()
-    _, config = call("/config")
+    config_url = base + "/v8/management/config/plugins/configs/codex-5h-reset"
+    with urlopen(Request(config_url, headers=headers), timeout=2) as response:
+        config, etag = json.load(response), response.headers["ETag"]
+        assert etag
     _, plan = call("/token-refresh")
     assert not plan["enabled"] and plan["lead_hours"] == 120 and len(plan["accounts"]) == 3
     _, tested = call("/test-notification", {key: value for key, value in config.items() if key.startswith("notify_")})
@@ -81,9 +85,14 @@ try:
     assert cached["cached"]
     assert Path(config["state_file"] + ".connection.json").stat().st_mode & 0o777 == 0o600
     config.update(token_refresh_enabled=True)
-    request = Request(api + "/config", data=json.dumps(config).encode(), headers=headers, method="PUT")
+    request = Request(config_url, data=json.dumps(config).encode(), headers={**headers, "If-Match": etag}, method="PUT")
     with urlopen(request, timeout=2) as response:
-        assert response.status == 200
+        assert response.status == 200 and response.headers["ETag"] != etag
+    try:
+        urlopen(request, timeout=2)
+        raise AssertionError("旧配置版本不应重复写入")
+    except HTTPError as error:
+        assert error.code == 412
     deadline = time.monotonic() + 3
     while time.monotonic() < deadline:
         _, plan = call("/token-refresh")
