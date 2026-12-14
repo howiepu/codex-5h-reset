@@ -15,12 +15,32 @@ type notificationResult struct {
 	Error   string `json:"error,omitempty"`
 }
 
+func (cfg config) notificationsEnabled() bool {
+	return cfg.NotifyWebhookURL != "" || cfg.NotifyBarkURL != ""
+}
+
 func (w *warmer) notifyFailure(cfg config, job *runJob) {
+	if !cfg.notificationsEnabled() {
+		return
+	}
 	w.mu.Lock()
 	p := job.progress
-	results := append([]result{}, job.results...)
+	var failures []result
+	var claims []*quotaIncident
+	for _, r := range job.results {
+		if r.Status != "failed" {
+			continue
+		}
+		if r.incident != nil {
+			if !r.incident.claimLocked() {
+				continue
+			}
+			claims = append(claims, r.incident)
+		}
+		failures = append(failures, r)
+	}
 	w.mu.Unlock()
-	if p.Failed == 0 && p.Error == "" {
+	if len(failures) == 0 && p.Error == "" {
 		return
 	}
 	body := fmt.Sprintf("本轮 %d 成功、%d 失败、%d 未发送。", p.Succeeded, p.Failed, p.Skipped)
@@ -28,10 +48,7 @@ func (w *warmer) notifyFailure(cfg config, job *runJob) {
 		body += p.Error
 	}
 	reported := 0
-	for _, r := range results {
-		if r.Status != "failed" {
-			continue
-		}
+	for _, r := range failures {
 		label := r.Label
 		if label == "" {
 			label = r.AuthID
@@ -42,24 +59,43 @@ func (w *warmer) notifyFailure(cfg config, job *runJob) {
 			break
 		}
 	}
-	if p.Failed > reported {
-		body += fmt.Sprintf("\n另有 %d 个失败账号，请查看运行日志。", p.Failed-reported)
+	if len(failures) > reported {
+		body += fmt.Sprintf("\n另有 %d 个失败账号，请查看运行日志。", len(failures)-reported)
+	}
+	if p.Failed > len(failures) {
+		body += fmt.Sprintf("\n另有 %d 个额度异常正在复查或已合并通知。", p.Failed-len(failures))
 	}
 	payload, _ := json.Marshal(map[string]any{"title": pluginName + " 预热异常", "body": body, "group": pluginID, "run_id": p.ID, "source": p.Source})
-	for _, delivery := range sendNotifications(cfg, payload) {
-		level, event, message := "info", "notification.sent", delivery.Channel+" 异常汇总已发送"
+	deliveries := sendNotifications(cfg, payload)
+	if len(claims) > 0 {
+		w.finishQuotaNotices(claims, deliveries)
+	}
+	w.logNotifications(deliveries, p.Source, p.ID, "预热异常汇总")
+}
+
+func (w *warmer) logNotifications(deliveries []notificationResult, source, runID, subject string) {
+	for _, delivery := range deliveries {
+		level, event, message := "info", "notification.sent", delivery.Channel+" "+subject+"已发送"
 		if !delivery.Success {
-			level, event, message = "warn", "notification.failed", delivery.Channel+" 异常汇总发送失败，请检查通知配置"
+			level, event, message = "warn", "notification.failed", delivery.Channel+" "+subject+"发送失败："+delivery.Error
 		}
-		w.log(level, event, message, map[string]any{"run_id": p.ID, "channel": delivery.Channel})
+		w.log(level, event, message, map[string]any{"run_id": runID, "source": source, "channel": delivery.Channel})
 	}
 }
 
 func sendNotifications(cfg config, payload []byte) []notificationResult {
+	return deliverNotifications(cfg, func(string) []byte { return payload })
+}
+
+func deliverNotifications(cfg config, payloadFor func(string) []byte) []notificationResult {
 	results := []notificationResult{}
 	client := &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	for _, channel := range []struct{ name, url string }{{"Webhook", cfg.NotifyWebhookURL}, {"Bark", cfg.NotifyBarkURL}} {
 		if channel.url == "" {
+			continue
+		}
+		payload := payloadFor(channel.name)
+		if payload == nil {
 			continue
 		}
 		delivery := notificationResult{Channel: channel.name}

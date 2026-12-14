@@ -62,6 +62,8 @@ type result struct {
 	StartedAt  *time.Time `json:"started_at,omitempty"`
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
 	DurationMS int64      `json:"duration_ms,omitempty"`
+	// 只有预热前的额度错误关联后台事件，模型自身的 401 仍须独立报告。
+	incident *quotaIncident
 }
 
 type logEntry struct {
@@ -111,6 +113,7 @@ type warmer struct {
 	quotaDone         chan struct{}
 	quotaWake         chan struct{}
 	quotaHold         *quotaFetchError
+	quotaNotifyTimer  *time.Timer
 	quotaCycleCancel  context.CancelFunc
 	connectionVersion uint64
 	quotaVerified     map[string]bool
@@ -145,6 +148,15 @@ func (w *warmer) Configure(cfg config) {
 	w.cfg, w.initialized, w.accepting = cfg, true, cfg.Enabled
 	w.quotaVerified = map[string]bool{}
 	w.quotaHold = nil
+	for id, incident := range w.history.QuotaIncidents {
+		_, monitored := cfg.QuotaGuardAccounts[id]
+		if incident == nil || !cfg.QuotaGuardEnabled || (id != "" && !monitored) {
+			delete(w.history.QuotaIncidents, id)
+			continue
+		}
+		// 重新加载后先核实，不能将旧连接的待发内容发往新渠道。
+		incident.pending = ""
+	}
 	w.archiveDay = ""
 	w.trimLogsLocked()
 	if cfg.Enabled {
@@ -185,6 +197,10 @@ func (w *warmer) Stop() {
 func (w *warmer) stopLocked() {
 	w.mu.Lock()
 	w.accepting = false
+	if w.quotaNotifyTimer != nil && w.quotaNotifyTimer.Stop() {
+		w.quotaNotifyTimer = nil
+		w.runs.Done()
+	}
 	if w.active != nil {
 		w.active.progress.StopRequested = true
 	}
@@ -275,6 +291,7 @@ func (w *warmer) warmOne(cfg config, auth authEntry) (r result) {
 			r.Status, r.ErrorKind, r.Error = "skipped", "quota_guard", reason
 			if failure != nil {
 				r.Status, r.ErrorKind, r.StatusCode = "failed", failure.Kind, failure.StatusCode
+				r.incident = failure.incident
 			}
 			return r
 		}
@@ -336,6 +353,7 @@ func (w *warmer) Status() status {
 	h := w.history
 	h.TokenRefresh = nil
 	h.QuotaGuard = nil
+	h.QuotaIncidents = nil
 	h.LastResults = append([]result{}, h.LastResults...)
 	h.Logs = append([]logEntry{}, h.Logs...)
 	if h.LastProgress != nil {

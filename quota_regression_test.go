@@ -50,6 +50,48 @@ func cacheMockQuotaConnection(t *testing.T, cfg config, key string) {
 	}
 }
 
+func TestQuotaHTTPErrorReportsOnlyActualStatus(t *testing.T) {
+	for _, tc := range []struct {
+		outer, upstream int
+		kind, detail    string
+	}{
+		{200, 504, "quota_query", "超时"},
+		{200, 502, "quota_query", "上游"},
+		{200, 429, "quota_query", "限流"},
+		{200, 401, "authorization", "令牌"},
+		{200, 403, "authorization", "权限"},
+		{504, 0, "quota_query", "超时"},
+		{429, 0, "quota_query", "限流"},
+		{403, 0, "management_auth", "管理"},
+		{404, 0, "quota_query", "管理"},
+	} {
+		t.Run(fmt.Sprintf("%d-%d", tc.outer, tc.upstream), func(t *testing.T) {
+			w, cfg := quotaFixture(t)
+			mockQuotaAccounts(w, []authEntry{{ID: "a", Provider: "codex", AuthIndex: "a"}})
+			cacheMockQuotaConnection(t, cfg, "mock-key")
+			mockQuotaClient(t, func(*http.Request) (*http.Response, error) {
+				return mockQuotaResponse(tc.outer, fmt.Sprintf(`{"status_code":%d,"body":"private-canary"}`, tc.upstream)), nil
+			})
+			w.quotaCycle(context.Background(), cfg, time.Now())
+			s := w.Status()
+			a := s.QuotaGuard.Accounts[0]
+			want := tc.upstream
+			if want == 0 {
+				want = tc.outer
+			}
+			if !a.Paused || a.StatusCode != want || a.ErrorKind != tc.kind || !strings.Contains(a.Reason, fmt.Sprintf("HTTP %d", want)) || !strings.Contains(a.Reason, tc.detail) {
+				t.Errorf("错误分类或状态码不正确: %+v", a)
+			}
+			if want != 401 && (strings.Contains(a.Reason, "401") || strings.Contains(a.Reason, "令牌刷新")) || strings.Contains(a.Reason, "private-canary") {
+				t.Errorf("提示混入无关信息: %s", a.Reason)
+			}
+			if len(s.History.Logs) == 0 || s.History.Logs[len(s.History.Logs)-1].Fields["status_code"] != want {
+				t.Error("运行日志应保留实际 HTTP 状态码")
+			}
+		})
+	}
+}
+
 func TestQuotaSlowScanKeepsHealthyAccountsFresh(t *testing.T) {
 	for _, count := range []int{13, 200} {
 		t.Run(fmt.Sprint(count), func(t *testing.T) {
@@ -184,8 +226,7 @@ func TestQuotaQueryFailuresNotifyInsteadOfProtectionSkip(t *testing.T) {
 				now := time.Now()
 				w.storeQuota("a", quotaReading(80, now), quotaReading(80, now), now, "", true)
 			} else {
-				previousClient := tokenRefreshClient
-				tokenRefreshClient = &http.Client{Transport: testRoundTrip(func(*http.Request) (*http.Response, error) {
+				mockQuotaClient(t, func(*http.Request) (*http.Response, error) {
 					switch kind {
 					case "management_401":
 						return mockQuotaResponse(401, `{"error":"mock auth rejected"}`), nil
@@ -194,9 +235,17 @@ func TestQuotaQueryFailuresNotifyInsteadOfProtectionSkip(t *testing.T) {
 					default:
 						return mockQuotaResponse(200, `{"status_code":401,"body":"mock-secret-body"}`), nil
 					}
-				})}
+				})
 				w.quotaCycle(context.Background(), cfg, time.Now())
-				tokenRefreshClient = previousClient
+				if kind == "network_failure" {
+					for i := 1; i < 3; i++ {
+						rows, err := w.Run("schedule:test")
+						if err != nil || len(rows) != 1 || rows[0].Status != "failed" || notices.Load() != 0 {
+							t.Fatal("查询失败仍计入预热失败，前两次不应绕过重试门槛推送", rows, err, notices.Load())
+						}
+						w.quotaCycle(context.Background(), cfg, time.Now().Add(time.Duration(i)*time.Minute))
+					}
+				}
 			}
 			rows, err := w.Run("schedule:test")
 			if err != nil || len(rows) != 1 {

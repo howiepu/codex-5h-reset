@@ -284,6 +284,7 @@
       </section>
       <section class="settings-section" aria-labelledby="notificationHeading">
         <div class="section-heading"><div><h2 id="notificationHeading">异常通知</h2></div><button id="testNotification" type="button" title="测试当前填写的配置"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4 20-7zM22 2 11 13"/></svg>测试通知</button></div>
+        <small>接收预热失败和后台额度通知。额度查询遇到 401 / 403 首次即告警，超时等临时错误连续 3 次才告警。20 秒内合并推送，持续异常不重复，恢复后通知一次。</small>
         <div class="notification-channel" aria-labelledby="webhookHeading">
           <div class="channel-heading"><h3 id="webhookHeading">自定义 Webhook</h3></div>
           <div class="webhook-target">
@@ -324,9 +325,9 @@ const views = {
 };
 const eventNames = {"configuration.updated": "配置加载", "schedule.planned": "计划安排", "schedule.triggered": "定时触发", "schedule.skipped": "计划跳过", "warmup.started": "开始预热", "warmup.selection": "账号选择", "warmup.no_credentials": "无可用账号", "warmup.credential_started": "账号开始", "warmup.credential": "账号结果", "warmup.finished": "本轮结束", "notification.sent": "通知已发送", "notification.failed": "通知失败"};
 Object.assign(eventNames, {"token_refresh.started": "令牌刷新", "token_refresh.success": "令牌已更新", "token_refresh.failed": "令牌刷新异常", "token_refresh.observed": "CPA 凭据更新"});
-Object.assign(eventNames, {"quota_guard.paused": "额度保护", "quota_guard.recovered": "额度恢复", "quota_guard.query_failed": "额度查询失败"});
+Object.assign(eventNames, {"quota_guard.paused": "额度保护", "quota_guard.recovered": "额度恢复", "quota_guard.query_failed": "额度查询失败", "quota_guard.retrying": "等待额度复查"});
 const fieldNames = {run_id: "轮次 ID", source: "触发来源", auth_id: "账号 ID", label: "账号名称", model: "模型", status_code: "HTTP 状态", success: "请求成功", duration_ms: "耗时（ms）", error_kind: "错误分类", auth_total: "凭证总数", codex_total: "Codex 账号数", selected_count: "本轮选择数", skipped_disabled: "跳过禁用数", skipped_missing_id: "跳过缺少 ID 数", reported_unavailable: "列表中 CPA 标记不可用数（可选，交 CPA 判断）", reported_inactive: "列表中 CPA 非 active 数（可选，交 CPA 判断）", credential_count: "本轮账号数", success_count: "成功数", failure_count: "失败数", skipped_count: "未发送数", schedule_id: "日程", scheduled_at: "计划时间", channel: "通知渠道"};
-Object.assign(fieldNames, {refresh_source: "刷新来源", refreshed_at: "最近刷新", expires_at: "令牌到期", planned_at: "计划刷新"});
+Object.assign(fieldNames, {refresh_source: "刷新来源", refreshed_at: "最近刷新", expires_at: "令牌到期", planned_at: "计划刷新", consecutive_failures: "连续失败次数"});
 function showView(view) {
   activeView = view;
   for (const panel of document.querySelectorAll("[data-view-panel]")) panel.hidden = panel.dataset.viewPanel !== view;
@@ -412,7 +413,7 @@ function expandable(text, label) {
 }
 function formatTime(value, timezone) { return value ? new Date(value).toLocaleString("zh-CN", {timeZone: timezone, hour12: false}) : "尚未运行"; }
 function duration(ms) { return ms < 1000 ? ms + " ms" : (ms / 1000).toFixed(1) + " s"; }
-function sourceName(value) { return value === "manual" ? "手动预热" : value?.startsWith("schedule:") ? "定时 · " + value.slice(9) : value || "—"; }
+function sourceName(value) { return value === "quota_guard" ? "后台额度检查" : value === "manual" ? "手动预热" : value?.startsWith("schedule:") ? "定时 · " + value.slice(9) : value || "—"; }
 function resultName(r) {
   if (r.error_kind === "uncertain") return "结果未确认";
   if (r.status === "failed") return {authorization: "认证失败", management_auth: "管理认证失败", quota_query: "额度查询失败"}[r.error_kind] || "失败";
@@ -770,10 +771,17 @@ function renderQuotaStatus(data = {enabled: false, accounts: []}) {
   $("quotaState").textContent = data.error ? "查询暂停" : data.enabled ? "已开启" : "未开启";
   $("quotaState").className = "badge" + (data.error ? " error" : "");
   const labels = new Map(accounts.map(account => [account.id, account.label || account.name || account.id]));
-  const remaining = window => window ? window.remaining.toFixed(2) + "%" : "未提供";
+  const remaining = (window, row) => window ? window.remaining.toFixed(2) + "%" + (row.error_kind ? "（上次）" : "") : "未提供";
   const checked = value => value && !value.startsWith("0001-") ? formatTime(value, currentStatus?.configuration.timezone || "Asia/Singapore") : "尚未检查";
-  const state = row => !data.enabled ? "未开启" : row.error_kind ? ({authorization: "认证失败", management_auth: "管理认证失败"}[row.error_kind] || "额度查询失败") : row.paused ? "保护中" : "可使用";
-  table("quotaAccounts", ["账号", "5 小时剩余", "周剩余", "保护状态", "最近检查", "说明"], (data.accounts || []).map(row => [labels.get(row.id) || row.id, remaining(row.five_hour), remaining(row.weekly), state(row), checked(row.checked_at), [...new Set([row.reason, row.error].filter(Boolean))].join("；") || "—"]));
+  const state = row => !data.enabled ? "未开启" : row.error_kind ? ({authorization: "认证失败", management_auth: "管理认证失败", disabled: "已停用"}[row.error_kind] || "额度查询失败") : row.paused ? "保护中" : "可使用";
+  table("quotaAccounts", ["账号", "5 小时剩余", "周剩余", "保护状态", "最近检查", "说明"], (data.accounts || []).map(row => {
+    const details = [...new Set([row.reason, row.error].filter(Boolean))];
+    if (row.consecutive_failures) {
+      details.push("连续失败 " + row.consecutive_failures + " 次");
+      if (row.next_check) details.push("下次复查 " + checked(row.next_check));
+    }
+    return [labels.get(row.id) || row.id, remaining(row.five_hour, row), remaining(row.weekly, row), state(row), checked(row.checked_at), details.join("；") || "—"];
+  }));
 }
 function fillQuotaConfig(cfg, fallback = {}) {
   if (quotaSettingsDirty) return;

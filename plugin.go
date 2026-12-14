@@ -110,7 +110,7 @@ func registration(cfg config) any {
 				{"Name": "history_retention_days", "Type": "integer", "Description": "日志归档保留天数，1–365，默认 30"},
 				{"Name": "token_refresh_enabled", "Type": "boolean", "Description": "开启 Codex 令牌提前刷新，后台按账号串行调用 CPA 刷新接口，默认关闭"},
 				{"Name": "token_refresh_before_hours", "Type": "number", "Description": "距离外层令牌到期的提前小时数，默认 120（5 天）"},
-				{"Name": "notify_webhook_url", "Type": "string", "Description": "可选：每轮失败汇总的 Webhook 地址"},
+				{"Name": "notify_webhook_url", "Type": "string", "Description": "可选：预热失败、后台额度异常和恢复通知的 Webhook 地址"},
 				{"Name": "notify_webhook_method", "Type": "string", "Description": "Webhook 请求方法，默认 POST"},
 				{"Name": "notify_webhook_format", "Type": "string", "Description": "Webhook Body 格式：json、form 或 text，默认 json"},
 				{"Name": "notify_webhook_headers", "Type": "object", "Description": "Webhook 自定义请求头，可填写 Authorization，仅保存于 CPA 配置"},

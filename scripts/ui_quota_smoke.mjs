@@ -37,6 +37,15 @@ context.renderQuotaStatus({enabled: true, accounts: [
 ]});
 assert.deepEqual(Array.from(tables.at(-1)[2], row => row[3]), ["认证失败", "管理认证失败", "额度查询失败", "保护中"]);
 assert.equal(tables.at(-1)[2][0][5], "认证失败", "同一错误说明不得重复展示");
+context.renderQuotaStatus({enabled: true, accounts: [
+  {id: "a", paused: true, error_kind: "quota_query", reason: "上游额度查询超时（HTTP 504），等待复查", consecutive_failures: 2, next_check: "09:15:30", weekly: {remaining: 92}},
+  {id: "b", paused: true, error_kind: "disabled"},
+]});
+const retry = tables.at(-1)[2][0];
+assert.equal(retry[2], "92.00%（上次）");
+assert.match(retry[5], /HTTP 504.*连续失败 2 次.*下次复查 09:15:30/);
+assert.doesNotMatch(retry[5], /401|令牌/);
+assert.equal(tables.at(-1)[2][1][3], "已停用");
 const resultCode = html.slice(html.indexOf("function resultName("), html.indexOf("function renderControls("));
 vm.runInContext(resultCode, context);
 assert.equal(context.resultName({status: "failed", error_kind: "authorization"}), "认证失败");
