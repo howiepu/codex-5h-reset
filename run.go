@@ -145,7 +145,7 @@ func (w *warmer) executeRun(cfg config, job *runJob) {
 		runLog("error", "warmup.finished", job.err.Error(), nil)
 		return
 	}
-	codex, disabled, missing, unavailable, inactive := 0, 0, 0, 0, 0
+	codex, disabled, missing, apiKeys, unavailable, inactive := 0, 0, 0, 0, 0, 0
 	for _, a := range listed.Files {
 		if !strings.EqualFold(strings.TrimSpace(a.Provider), "codex") {
 			continue
@@ -156,6 +156,8 @@ func (w *warmer) executeRun(cfg config, job *runJob) {
 			disabled++
 		case strings.TrimSpace(a.ID) == "":
 			missing++
+		case a.isAPIKey():
+			apiKeys++
 		default:
 			if a.Unavailable {
 				unavailable++
@@ -184,8 +186,9 @@ func (w *warmer) executeRun(cfg config, job *runJob) {
 		}
 		auths = selected
 	}
-	runLog("info", "warmup.selection", fmt.Sprintf("本轮选择 %d 个账号，跳过禁用 %d 个、缺少 ID %d 个", len(auths), disabled, missing), map[string]any{
-		"auth_total": len(listed.Files), "codex_total": codex, "selected_count": len(auths), "skipped_disabled": disabled, "skipped_missing_id": missing, "reported_unavailable": unavailable, "reported_inactive": inactive,
+	runLog("info", "warmup.selection", fmt.Sprintf("本轮选择 %d 个账号，跳过禁用 %d 个、缺少 ID %d 个、API Key %d 个", len(auths), disabled, missing, apiKeys), map[string]any{
+		"skipped_api_key": apiKeys,
+		"auth_total":      len(listed.Files), "codex_total": codex, "selected_count": len(auths), "skipped_disabled": disabled, "skipped_missing_id": missing, "reported_unavailable": unavailable, "reported_inactive": inactive,
 	})
 	if len(auths) == 0 {
 		message := "没有可执行的 Codex 账号，请检查 CPA 凭证"
@@ -277,6 +280,9 @@ func (w *warmer) Accounts() ([]authEntry, error) {
 	accounts := []authEntry{}
 	for _, a := range listed.Files {
 		if strings.EqualFold(strings.TrimSpace(a.Provider), "codex") {
+			if a.isAPIKey() {
+				a.AccountType = "api_key"
+			}
 			accounts = append(accounts, a)
 		}
 	}

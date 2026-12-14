@@ -24,6 +24,8 @@ type hostFunc func(method string, request, response any) error
 type authEntry struct {
 	ID          string   `json:"id"`
 	Provider    string   `json:"provider"`
+	AccountType string   `json:"account_type,omitempty"`
+	AuthKind    string   `json:"auth_kind,omitempty"`
 	Label       string   `json:"label"`
 	Disabled    bool     `json:"disabled"`
 	Unavailable bool     `json:"unavailable"`
@@ -32,6 +34,19 @@ type authEntry struct {
 	AuthIndex   string   `json:"auth_index,omitempty"`
 	Name        string   `json:"name,omitempty"`
 	RuntimeOnly bool     `json:"runtime_only,omitempty"`
+}
+
+// 优先使用宿主判定的 account_type（含 SIWC）。旧宿主未声明类型时沿用原行为。
+func (a authEntry) isAPIKey() bool {
+	kind := strings.TrimSpace(a.AccountType)
+	if kind == "" {
+		kind = strings.TrimSpace(a.AuthKind)
+	}
+	switch strings.ToLower(kind) {
+	case "api_key", "apikey", "api-key":
+		return true
+	}
+	return false
 }
 
 type modelRequest struct {
@@ -93,6 +108,7 @@ type warmer struct {
 	host              hostFunc
 	cfg               config
 	initialized       bool
+	startupUntil      time.Time
 	accepting         bool
 	running           bool
 	stop              chan struct{}
@@ -144,6 +160,9 @@ func (w *warmer) Configure(cfg config) {
 	}
 	if w.initialized && !w.cfg.TokenRefreshEnabled && cfg.TokenRefreshEnabled && w.history.TokenRefresh != nil {
 		w.history.TokenRefresh.Hold = ""
+	}
+	if !w.initialized {
+		w.startupUntil = time.Now().Add(accountLoadGrace)
 	}
 	w.cfg, w.initialized, w.accepting = cfg, true, cfg.Enabled
 	w.quotaVerified = map[string]bool{}
@@ -258,7 +277,7 @@ func (w *warmer) scheduleLoop(cfg config, stop <-chan struct{}, done chan<- stru
 func selectAuths(entries []authEntry) []authEntry {
 	selected := make([]authEntry, 0)
 	for _, entry := range entries {
-		if strings.EqualFold(strings.TrimSpace(entry.Provider), "codex") && !entry.Disabled && strings.TrimSpace(entry.ID) != "" {
+		if strings.EqualFold(strings.TrimSpace(entry.Provider), "codex") && !entry.Disabled && !entry.isAPIKey() && strings.TrimSpace(entry.ID) != "" {
 			selected = append(selected, entry)
 		}
 	}

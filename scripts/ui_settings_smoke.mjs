@@ -3,7 +3,7 @@ import fs from "node:fs";
 import vm from "node:vm";
 
 const html = fs.readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
-const models = html.slice(html.indexOf("function renderModelHint()"), html.indexOf("function renderAccounts()"));
+const models = html.slice(html.indexOf("function canWarm("), html.indexOf("function renderAccounts()"));
 const functions = html.slice(html.indexOf("function updatePromptMode()"), html.indexOf("function markDirty()"));
 const submit = html.slice(html.indexOf('$("settings").addEventListener("submit"'), html.indexOf("async function startManual("));
 const nodes = new Map(), saved = [], notificationRequests = [], refreshTables = [];
@@ -91,6 +91,8 @@ nodes.get("webhookURLToggle").listeners.click();
 assert.equal(nodes.get("webhookURL").type, "text"); assert.equal(nodes.get("webhookURLToggle").attributes["aria-pressed"], "true");
 nodes.get("webhookURLToggle").listeners.click(); assert.equal(nodes.get("webhookURL").type, "password");
 context.accounts = [{id: "a", label: "账号 A", models: ["test-model", "shared"]}, {id: "b", label: "账号 B", models: []}, {id: "c", models: null}, {id: "disabled", disabled: true, models: ["disabled-model"]}];
+context.accounts.push({id: "api", account_type: "api_key", models: ["key-only-model"]});
+assert.equal(context.canWarm(context.accounts.at(-1)), false);
 context.renderModelOptions();
 assert.deepEqual(nodes.get("modelOptions").children.map(option => option.value), ["shared", "test-model"]);
 assert.match(nodes.get("modelHint").textContent, /1 \/ 3.*1 个账号暂无模型列表.*未注册：账号 B/);

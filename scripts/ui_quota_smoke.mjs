@@ -29,6 +29,7 @@ const context = vm.createContext({
   request: async (path, options) => { assert.equal(path, "/plugin/config"); saved.push(JSON.parse(options.body)); },
 });
 vm.runInContext(code, context);
+context.accounts.push({id: "key", account_type: "api_key"});
 context.renderQuotaStatus({enabled: true, accounts: [
   {id: "a", paused: true, error_kind: "authorization", reason: "认证失败", error: "认证失败"},
   {id: "b", paused: true, error_kind: "management_auth"},
@@ -72,4 +73,13 @@ assert.throws(() => context.readQuotaRules(), /非零下限/);
 context.renderQuotaStatus({enabled: true, accounts: [{id: "a", paused: true, five_hour: {remaining: 15}, weekly: {remaining: 50}, reason: "5 小时到达下限", checked_at: "2026-11-26T00:00:00Z"}]});
 assert.equal(tables.at(-1)[2][0][0], "账号 A"); assert.equal(tables.at(-1)[2][0][3], "保护中");
 assert.match(tables.at(-1)[2][0][5], /5 小时/);
+context.accounts.push({id: "disconnected", account_type: "api_key"});
+context.fillQuotaConfig(original);
+const apiRule = nodes.get("quotaRules").children.find(row => row.dataset.id === "disconnected");
+assert.ok(apiRule, "保留已设置的 API Key 规则，允许用户手动取消");
+assert.equal(nodes.get("quotaRules").children.some(row => row.dataset.id === "key"), false);
+for (const row of nodes.get("quotaRules").children) for (const field of row.querySelectorAll("input")) field.value = String(field.value);
+apiRule.querySelector('[data-field="enabled"]').checked = false;
+nodes.get("quotaSettings").listeners.submit({preventDefault() {}}); await pending;
+assert.deepEqual(saved.at(-1).quota_guard_accounts, {a: original.quota_guard_accounts.a}, "PUT 必须能删除原有规则");
 console.log("额度页验证通过：账号规则、断开保留、输入校验、草稿与独立保存。");

@@ -19,6 +19,8 @@ import (
 )
 
 const quotaScanInterval = 15 * time.Second
+const accountLoadGrace = 90 * time.Second
+const accountLoadRetry = 3 * time.Second
 const quotaPollInterval = time.Minute
 const quotaMaxAge = 2 * time.Minute
 const quotaQueryTimeout = 20 * time.Second
@@ -196,6 +198,9 @@ func (w *warmer) quotaReasonLocked(id string, now time.Time) string {
 		return failure
 	}
 	if !verified {
+		if !attempted && now.Before(w.startupUntil) {
+			return "等待 CPA 加载账号并复查额度"
+		}
 		return "等待本次启动或配置更新后的额度复查"
 	}
 	return quotaBlockReason(w.history.QuotaGuard[id], rule, now)
@@ -225,7 +230,7 @@ func (w *warmer) quotaPreflight(id string, now time.Time) (string, *quotaFetchEr
 	if _, attempted := w.quotaVerified[id]; attempted && w.history.QuotaGuard[id].Error != "" {
 		record := w.history.QuotaGuard[id]
 		kind := record.ErrorKind
-		if kind == "disabled" {
+		if kind == "disabled" || kind == "api_key" {
 			return reason, nil
 		}
 		if kind == "" {
@@ -385,7 +390,7 @@ func (w *warmer) storeQuotaLocked(id string, five, weekly *quotaWindow, checked 
 		}
 		if retrying {
 			event = "quota_guard.retrying"
-		} else if record.Error != "" && record.ErrorKind != "disabled" {
+		} else if record.Error != "" && record.ErrorKind != "disabled" && record.ErrorKind != "api_key" {
 			level, event = "warn", "quota_guard.query_failed"
 		}
 		item := logEntry{Time: time.Now().UTC(), Level: level, Event: event, Message: message, Fields: map[string]any{"auth_id": id, "error_kind": record.ErrorKind, "status_code": record.StatusCode}}
@@ -537,24 +542,29 @@ func (w *warmer) quotaLoop(ctx context.Context, cfg config, done chan<- struct{}
 	ticker := time.NewTicker(quotaScanInterval)
 	defer ticker.Stop()
 	for {
-		w.quotaCycle(ctx, cfg, time.Now())
+		var retry <-chan time.Time
+		if w.quotaCycle(ctx, cfg, time.Now()) {
+			retry = time.After(accountLoadRetry)
+		}
 		select {
 		case <-ctx.Done():
 			return
+		case <-retry:
 		case <-ticker.C:
 		case <-w.quotaWake:
 		}
 	}
 }
 
-func (w *warmer) quotaCycle(ctx context.Context, cfg config, now time.Time) {
+// 仅在启动阶段尚有账号未出现时请求快速复查。已加载账号仍按各自的 NextCheck 执行。
+func (w *warmer) quotaCycle(ctx context.Context, cfg config, now time.Time) bool {
 	if ctx.Err() != nil || !cfg.Enabled || !cfg.QuotaGuardEnabled || len(cfg.QuotaGuardAccounts) == 0 {
-		return
+		return false
 	}
 	w.mu.Lock()
 	if w.quotaHold != nil {
 		w.mu.Unlock()
-		return
+		return false
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	generation := w.connectionVersion
@@ -569,11 +579,12 @@ func (w *warmer) quotaCycle(ctx context.Context, cfg config, now time.Time) {
 	listErr := w.host("host.auth.list", struct{}{}, &listed)
 	byID := map[string]authEntry{}
 	for _, auth := range listed.Files {
-		if auth.Provider == "codex" {
+		if strings.EqualFold(strings.TrimSpace(auth.Provider), "codex") {
 			byID[auth.ID] = auth
 		}
 	}
 	ids := make([]string, 0, len(cfg.QuotaGuardAccounts))
+	waiting := false
 	w.mu.Lock()
 	verifyConnection := true
 	for _, verified := range w.quotaVerified {
@@ -584,7 +595,13 @@ func (w *warmer) quotaCycle(ctx context.Context, cfg config, now time.Time) {
 	}
 	for id := range cfg.QuotaGuardAccounts {
 		next := w.history.QuotaGuard[id].NextCheck
-		if _, attempted := w.quotaVerified[id]; !attempted || !next.After(now) {
+		_, attempted := w.quotaVerified[id]
+		if _, exists := byID[id]; !exists && !attempted && listErr == nil && connectionErr == nil && now.Before(w.startupUntil) {
+			// 未核实的账号保持阻断，不写失败记录，也不清除已有告警。
+			waiting = true
+			continue
+		}
+		if !attempted || !next.After(now) {
 			ids = append(ids, id)
 		}
 	}
@@ -598,6 +615,8 @@ func (w *warmer) quotaCycle(ctx context.Context, cfg config, now time.Time) {
 		var five, weekly *quotaWindow
 		var err error
 		switch {
+		case listErr == nil && auth.isAPIKey():
+			err = &quotaFetchError{Kind: "api_key", Message: "API Key 不支持 OAuth 额度查询，已保持保护，可取消该条规则"}
 		case connectionErr != nil:
 			err = connectionErr
 		case listErr != nil:
@@ -635,13 +654,13 @@ func (w *warmer) quotaCycle(ctx context.Context, cfg config, now time.Time) {
 		}
 	}
 	if len(ids) == 0 {
-		return
+		return waiting
 	}
 	// 首次查询或重连后先确认管理认证，避免错误密钥并发耗尽失败次数。
 	if verifyConnection {
 		// 首个规则可能已停用或已删除，不能用纯本地检查代替管理接口验证。
 		for i, id := range ids {
-			if auth := byID[id]; !auth.Disabled && auth.AuthIndex != "" {
+			if auth := byID[id]; !auth.Disabled && !auth.isAPIKey() && auth.AuthIndex != "" {
 				ids[0], ids[i] = ids[i], ids[0]
 				break
 			}
@@ -649,7 +668,7 @@ func (w *warmer) quotaCycle(ctx context.Context, cfg config, now time.Time) {
 		check(ids[0])
 		ids = ids[1:]
 		if len(ids) == 0 || ctx.Err() != nil {
-			return
+			return waiting
 		}
 	}
 	// 剩余账号最多分三批；连同首次查询，20 秒超时下仍留有读数有效期余量。
@@ -673,6 +692,7 @@ func (w *warmer) quotaCycle(ctx context.Context, cfg config, now time.Time) {
 	}
 	close(jobs)
 	workers.Wait()
+	return waiting
 }
 
 func (w *warmer) observeQuotaUsage(raw []byte) error {

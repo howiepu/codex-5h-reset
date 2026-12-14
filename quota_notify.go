@@ -39,7 +39,7 @@ func (w *warmer) recordQuotaCheckLocked(id string, failure *quotaFetchError, rea
 	if failure.Hold {
 		id = ""
 	}
-	if failure.Kind == "disabled" {
+	if failure.Kind == "disabled" || failure.Kind == "api_key" {
 		delete(w.history.QuotaIncidents, id)
 		return 0
 	}

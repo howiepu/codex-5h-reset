@@ -7,6 +7,8 @@ random_arithmetic: false
 # 开启时手动和定时预热遵守下方额度保护；关闭只允许预热跳过，不影响普通调用。
 warmup_quota_check: true
 # 额度保护需要 CPA v8.1.4 或更新版本；默认关闭，通过插件页面选择账号。
+# 请选择 OAuth 凭证。API Key 不参与预热、额度查询和令牌刷新。
+# 插件启动后最多等待 90 秒加载账号，期间未完成复查的受保护账号不放行。
 quota_guard_enabled: false
 quota_guard_accounts: {}
 # quota_guard_accounts:

@@ -254,7 +254,7 @@
       <section class="settings-section" aria-labelledby="quotaHeading">
         <div class="section-heading"><div><h2 id="quotaHeading">保护规则</h2></div><label class="check quota-check"><input id="quotaEnabled" name="quota_guard_enabled" type="checkbox">启用</label></div>
         <div id="quotaRules"></div>
-        <small id="quotaHelp">0% 表示不检查该窗口。</small>
+        <small id="quotaHelp">0% 表示不检查该窗口。API Key 不参与额度查询、令牌刷新和预热。</small>
       </section>
       <div class="form-actions"><small id="quotaSaveHint" role="status">未连接</small><button id="saveQuota" class="primary" type="submit">保存保护设置</button></div>
     </fieldset></form>
@@ -327,7 +327,7 @@ const eventNames = {"configuration.updated": "配置加载", "schedule.planned":
 Object.assign(eventNames, {"token_refresh.started": "令牌刷新", "token_refresh.success": "令牌已更新", "token_refresh.failed": "令牌刷新异常", "token_refresh.observed": "CPA 凭据更新"});
 Object.assign(eventNames, {"quota_guard.paused": "额度保护", "quota_guard.recovered": "额度恢复", "quota_guard.query_failed": "额度查询失败", "quota_guard.retrying": "等待额度复查"});
 const fieldNames = {run_id: "轮次 ID", source: "触发来源", auth_id: "账号 ID", label: "账号名称", model: "模型", status_code: "HTTP 状态", success: "请求成功", duration_ms: "耗时（ms）", error_kind: "错误分类", auth_total: "凭证总数", codex_total: "Codex 账号数", selected_count: "本轮选择数", skipped_disabled: "跳过禁用数", skipped_missing_id: "跳过缺少 ID 数", reported_unavailable: "列表中 CPA 标记不可用数（可选，交 CPA 判断）", reported_inactive: "列表中 CPA 非 active 数（可选，交 CPA 判断）", credential_count: "本轮账号数", success_count: "成功数", failure_count: "失败数", skipped_count: "未发送数", schedule_id: "日程", scheduled_at: "计划时间", channel: "通知渠道"};
-Object.assign(fieldNames, {refresh_source: "刷新来源", refreshed_at: "最近刷新", expires_at: "令牌到期", planned_at: "计划刷新", consecutive_failures: "连续失败次数"});
+Object.assign(fieldNames, {refresh_source: "刷新来源", refreshed_at: "最近刷新", expires_at: "令牌到期", planned_at: "计划刷新", consecutive_failures: "连续失败次数", skipped_api_key: "跳过 API Key 数"});
 function showView(view) {
   activeView = view;
   for (const panel of document.querySelectorAll("[data-view-panel]")) panel.hidden = panel.dataset.viewPanel !== view;
@@ -423,10 +423,10 @@ function renderControls() {
   const busy = !connected || submitting || currentStatus?.running, enabled = currentStatus?.configuration.enabled;
   $("run").disabled = busy || !enabled;
   $("runSelected").disabled = busy || !enabled || !selected.size;
-  $("selectAll").disabled = busy || !accounts.some(a => !a.disabled && a.id?.trim());
+  $("selectAll").disabled = busy || !accounts.some(canWarm);
   $("clearSelection").disabled = busy || !selected.size;
   $("accountChoices").disabled = busy;
-  $("selectionCount").textContent = "已选 " + selected.size + " / " + accounts.filter(a => !a.disabled && a.id?.trim()).length;
+  $("selectionCount").textContent = "已选 " + selected.size + " / " + accounts.filter(canWarm).length;
   const p = currentStatus?.history.last_progress;
   $("stopRun").hidden = !currentStatus?.running || !!p?.finished_at;
   $("stopRun").disabled = !connected || submitting || p?.stop_requested;
@@ -462,8 +462,11 @@ function renderStatus(data) {
   renderQuotaStatus(data.quota_guard);
   renderControls();
 }
+function canWarm(account) {
+  return !account.disabled && account.account_type !== "api_key" && !!account.id?.trim();
+}
 function renderModelHint() {
-  const model = $("model").value.trim(), eligible = accounts.filter(a => !a.disabled && a.id?.trim());
+  const model = $("model").value.trim(), eligible = accounts.filter(canWarm);
   const known = eligible.filter(a => Array.isArray(a.models));
   if (!model) { $("modelHint").textContent = "请选择或输入预热模型。"; return; }
   if (!eligible.length) { $("modelHint").textContent = "暂无可执行的 Codex 账号。"; return; }
@@ -474,7 +477,7 @@ function renderModelHint() {
     + (missing.length ? " · 未注册：" + missing.map(a => a.label || a.id).join("、") + "（支持模型别名）" : "");
 }
 function renderModelOptions() {
-  const models = new Set(accounts.filter(a => !a.disabled && a.id?.trim()).flatMap(a => a.models || []));
+  const models = new Set(accounts.filter(canWarm).flatMap(a => a.models || []));
   $("modelOptions").replaceChildren(...[...models].sort().map(model => {
     const option = document.createElement("option"); option.value = model; return option;
   }));
@@ -483,14 +486,14 @@ function renderModelOptions() {
 $("model").addEventListener("input", renderModelHint);
 function renderAccounts() {
   $("accounts").replaceChildren();
-  const valid = new Set(accounts.filter(a => !a.disabled && a.id?.trim()).map(a => a.id));
+  const valid = new Set(accounts.filter(canWarm).map(a => a.id));
   for (const id of selected) if (!valid.has(id)) selected.delete(id);
   if (!accounts.length) { const empty = document.createElement("p"); empty.className = "muted"; empty.textContent = "CPA 中没有 Codex 账号。"; $("accounts").append(empty); }
   accounts.forEach(a => {
     const label = document.createElement("label"), input = document.createElement("input"), text = document.createElement("span"), note = document.createElement("small");
     label.className = "check"; input.type = "checkbox"; input.checked = selected.has(a.id); input.disabled = !valid.has(a.id); input.dataset.authId = a.id || "";
     text.textContent = a.label || a.id || "缺少账号 ID";
-    note.textContent = a.disabled ? "已停用" : !a.id?.trim() ? "缺少账号 ID" : a.unavailable ? "CPA 标记不可用" : a.status && a.status.toLowerCase() !== "active" ? "状态：" + a.status : "已启用";
+    note.textContent = a.disabled ? "已停用" : a.account_type === "api_key" ? "API Key · 不参与预热" : !a.id?.trim() ? "缺少账号 ID" : a.unavailable ? "CPA 标记不可用" : a.status && a.status.toLowerCase() !== "active" ? "状态：" + a.status : "已启用";
     input.addEventListener("change", () => { if (input.checked) selected.add(a.id); else selected.delete(a.id); renderControls(); });
     text.append(note); label.append(input, text); $("accounts").append(label);
   });
@@ -773,7 +776,7 @@ function renderQuotaStatus(data = {enabled: false, accounts: []}) {
   const labels = new Map(accounts.map(account => [account.id, account.label || account.name || account.id]));
   const remaining = (window, row) => window ? window.remaining.toFixed(2) + "%" + (row.error_kind ? "（上次）" : "") : "未提供";
   const checked = value => value && !value.startsWith("0001-") ? formatTime(value, currentStatus?.configuration.timezone || "Asia/Singapore") : "尚未检查";
-  const state = row => !data.enabled ? "未开启" : row.error_kind ? ({authorization: "认证失败", management_auth: "管理认证失败", disabled: "已停用"}[row.error_kind] || "额度查询失败") : row.paused ? "保护中" : "可使用";
+  const state = row => !data.enabled ? "未开启" : row.error_kind ? ({authorization: "认证失败", management_auth: "管理认证失败", disabled: "已停用", api_key: "API Key · 已保护"}[row.error_kind] || "额度查询失败") : row.paused ? "保护中" : "可使用";
   table("quotaAccounts", ["账号", "5 小时剩余", "周剩余", "保护状态", "最近检查", "说明"], (data.accounts || []).map(row => {
     const details = [...new Set([row.reason, row.error].filter(Boolean))];
     if (row.consecutive_failures) {
@@ -794,10 +797,11 @@ function fillQuotaConfig(cfg, fallback = {}) {
   let index = 0;
   for (const id of ids) {
     const account = listed.get(id), rule = Object.hasOwn(rules, id) ? rules[id] : undefined;
+    if (account?.account_type === "api_key" && !rule) continue;
     const row = document.createElement("div"), heading = document.createElement("div"), title = document.createElement("div"), name = document.createElement("h3");
     row.className = "notification-channel quota-rule"; row.dataset.id = id; row.setAttribute("role", "group");
     name.id = "quotaAccount_" + index; row.setAttribute("aria-labelledby", name.id); title.className = "channel-heading"; heading.className = "section-heading";
-    name.textContent = (account?.label || account?.name || id) + (account ? account.disabled ? " · 已停用" : "" : " · 未连接"); title.append(name);
+    name.textContent = (account?.label || account?.name || id) + (account?.account_type === "api_key" ? " · API Key，可取消原有保护" : account ? account.disabled ? " · 已停用" : "" : " · 未连接"); title.append(name);
     const label = document.createElement("label"), enabled = document.createElement("input");
     label.className = "check quota-check"; enabled.type = "checkbox"; enabled.name = "quota_account_" + index; enabled.dataset.field = "enabled"; enabled.checked = !!rule;
     label.append(enabled, document.createTextNode("保护")); heading.append(title, label); row.append(heading);
@@ -859,7 +863,7 @@ $("stopRun").addEventListener("click", () => action($("stopRun"), "正在停止�
   const data = await request(base + "/stop", {method: "POST", body: JSON.stringify({run_id: currentStatus.history.last_progress.id})});
   renderStatus(data.status); notice("当前请求继续由 CPA 处理，结束后跳过剩余账号。"); schedulePoll(100);
 }));
-$("selectAll").addEventListener("click", () => { for (const a of accounts) if (!a.disabled && a.id?.trim()) selected.add(a.id); renderAccounts(); });
+$("selectAll").addEventListener("click", () => { for (const a of accounts) if (canWarm(a)) selected.add(a.id); renderAccounts(); });
 $("clearSelection").addEventListener("click", () => { selected.clear(); renderAccounts(); });
 $("logSearch").addEventListener("input", renderLogs); $("logLevel").addEventListener("change", renderLogs);
 $("logDay").addEventListener("change", () => action($("refresh"), "正在读取日志…", async () => {

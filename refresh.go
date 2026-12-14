@@ -174,6 +174,10 @@ func (w *warmer) readRefreshCredential(auth authEntry) refreshCredential {
 		credential.Message = "账号已停用"
 		return credential
 	}
+	if auth.isAPIKey() {
+		credential.Message = "API Key 无需刷新 OAuth 令牌"
+		return credential
+	}
 	if auth.RuntimeOnly || auth.AuthIndex == "" || auth.Name == "" {
 		credential.Message = "缺少可读取的账号文件或 auth_index"
 		return credential
@@ -378,7 +382,8 @@ func (w *warmer) tokenRefreshCycle(ctx context.Context, cfg config, now time.Tim
 	}
 	w.observeTokenRefreshes(cfg, credentials, now)
 	w.mu.Lock()
-	if journal := w.history.TokenRefresh; journal != nil {
+	// 宿主刚启动时可能只列出部分账号，不能据此删除原有退避和刷新记录。
+	if journal := w.history.TokenRefresh; journal != nil && !now.Before(w.startupUntil) {
 		removed := false
 		present := map[string]bool{}
 		for _, row := range view.Accounts {
