@@ -107,6 +107,11 @@ with tempfile.TemporaryDirectory(prefix="codex-5h-reset-cpa-") as temp:
             for enabled in (False, True):
                 old_etag = etag
                 plugin_config["quota_guard_enabled"] = enabled
+                if not enabled:
+                    same_email = "user@example.com-team.json"
+                    plugin_config["account_names"] = {"codex-a-" + same_email: "主账号", "codex-b-" + same_email: "备用账号"}
+                else:
+                    del plugin_config["account_names"]
                 code, raw, etag = call(config_path, plugin_config, "PUT", if_match=old_etag)
                 assert code == 200 and json.loads(raw)["status"] == "ok" and etag and etag != old_etag, (code, raw)
                 stale = {**plugin_config, "quota_guard_enabled": not enabled}

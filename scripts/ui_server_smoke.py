@@ -46,6 +46,7 @@ try:
         assert etag
     _, plan = call("/token-refresh")
     assert not plan["enabled"] and plan["lead_hours"] == 120 and len(plan["accounts"]) == 3
+    assert "next_account_id" not in plan
     _, tested = call("/test-notification", {key: value for key, value in config.items() if key.startswith("notify_")})
     assert tested["results"] == [{"channel": "Webhook", "success": True}], tested
     _, untouched = call("/status")
@@ -84,7 +85,7 @@ try:
     _, cached = call("/connection", {"url": base})
     assert cached["cached"]
     assert Path(config["state_file"] + ".connection.json").stat().st_mode & 0o777 == 0o600
-    config.update(token_refresh_enabled=True)
+    config.update(token_refresh_enabled=True, account_names={"a": "local-alias-a", "b": "local-alias-b"})
     request = Request(config_url, data=json.dumps(config).encode(), headers={**headers, "If-Match": etag}, method="PUT")
     with urlopen(request, timeout=2) as response:
         assert response.status == 200 and response.headers["ETag"] != etag
@@ -102,6 +103,9 @@ try:
     else:
         raise AssertionError("未观察到模拟 CPA 完成令牌刷新")
     assert plan["next_at"] and all(row["state"] == "scheduled" for row in plan["accounts"] if row["id"] != "disabled")
+    assert plan["next_account_id"] == plan["accounts"][0]["id"] and plan["next_account"] == plan["accounts"][0]["label"]
+    _, listed = call("/accounts")
+    assert "local-alias-" not in json.dumps([plan, listed]), "显示名称不应覆盖 CPA 返回的原始账号信息"
     assert "fake-access" not in json.dumps(plan) and "test-management-key" not in json.dumps(plan)
     _, status = call("/status")
     assert "token_refresh_management_key" not in status["configuration"] and "token_refresh" not in status["history"]

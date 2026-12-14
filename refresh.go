@@ -60,14 +60,15 @@ type refreshAccount struct {
 }
 
 type refreshStatus struct {
-	Enabled     bool             `json:"enabled"`
-	LeadHours   float64          `json:"lead_hours"`
-	Running     bool             `json:"running"`
-	ScannedAt   time.Time        `json:"scanned_at"`
-	NextAt      *time.Time       `json:"next_at,omitempty"`
-	NextAccount string           `json:"next_account,omitempty"`
-	Error       string           `json:"error,omitempty"`
-	Accounts    []refreshAccount `json:"accounts"`
+	Enabled       bool             `json:"enabled"`
+	LeadHours     float64          `json:"lead_hours"`
+	Running       bool             `json:"running"`
+	ScannedAt     time.Time        `json:"scanned_at"`
+	NextAt        *time.Time       `json:"next_at,omitempty"`
+	NextAccount   string           `json:"next_account,omitempty"`
+	NextAccountID string           `json:"next_account_id,omitempty"`
+	Error         string           `json:"error,omitempty"`
+	Accounts      []refreshAccount `json:"accounts"`
 }
 
 type refreshCredential struct {
@@ -282,7 +283,7 @@ func (w *warmer) tokenRefreshPlan(cfg config, now time.Time) (refreshStatus, []r
 	})
 	for _, row := range view.Accounts {
 		if row.NextAt != nil && row.State != "paused" {
-			view.NextAt, view.NextAccount = row.NextAt, row.Label
+			view.NextAt, view.NextAccount, view.NextAccountID = row.NextAt, row.Label, row.ID
 			if view.NextAccount == "" {
 				view.NextAccount = row.ID
 			}

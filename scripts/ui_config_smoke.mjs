@@ -104,3 +104,91 @@ await fresh.loadAll();
 await assert.rejects(fresh.savePluginConfig({}), /ETag/);
 assert.equal(writes, count, "代理未传递 ETag 时不能无条件写入");
 console.log("v8 配置验证通过：条件写入、两页并发、草稿、首次配置、异常响应和版本缺失。");
+
+// 使用管理页的实际编辑事件和 v8 条件写入，模拟重复邮箱、离线规则和并发修改。
+omitTag = false;
+const tab = page(), selected = new Set(["b.json"]);
+const element = () => ({
+  children: [], events: {}, dataset: {}, scrollTop: 0,
+  addEventListener(event, fn) { this.events[event] = fn; },
+  append(...items) { this.children.push(...items); },
+  replaceChildren() { this.children = []; },
+  focus() {}, setAttribute() {}, querySelector() { return null; }, querySelectorAll() { return []; },
+});
+const nodes = new Map();
+tab.$ = id => {
+  if (!nodes.has(id)) nodes.set(id, {...element(), value: id === "key" ? "fake-test" : "", hidden: true});
+  return nodes.get(id);
+};
+const tables = new Map(), quotaTitle = {};
+tab.$("quotaRules").append({dataset: {id: "b.json"}, querySelector: () => quotaTitle});
+Object.assign(tab, {
+  selected, currentStatus: {configuration: {}}, renderModelOptions() {}, renderControls() {}, notice() {},
+  table: (target, headings, rows) => tables.set(target, rows), formatTime: value => value, expandable: value => JSON.parse(value),
+  eventNames: {}, fieldNames: {auth_id: "账号 ID", label: "账号名称"}, logsSignature: "",
+  tokenStatus: {enabled: true, accounts, next_account: accounts[0].label, next_account_id: "b.json"},
+  action: (_button, _message, fn) => fn(),
+});
+tab.document.createElement = element;
+vm.runInContext(segment("function canWarm(", "function renderModelHint(")
+  + segment("function accountAlias(", "function addSchedule(")
+  + segment("function renderTokenRefresh(", "async function loadTokenRefresh(")
+  + segment("function renderQuotaRuleNames(", "function fillQuotaConfig("), tab);
+const cards = () => tab.$("accounts").children;
+const control = index => cards()[index].children[0].children[0];
+const edit = (index, value) => { control(index).value = value; control(index).events.input(); };
+const click = id => tab.$(id).events.click();
+await tab.loadAll();
+assert.deepEqual(cards().map(card => card.children[1].textContent),
+  ["codex-12345678-same@example.com-team", "codex-87654321-same@example.com-team", "filename.backup"]);
+assert.equal(control(2).disabled, true);
+click("editAccountNames");
+edit(0, " 团队一 "); edit(1, "团队二");
+assert.equal(tab.hasDraft(), true);
+await tab.loadAll();
+assert.equal(control(1).value, "团队二");
+const logs = [
+  {fields: {auth_id: "a.json", label: accounts[0].label}, event: "warmup.credential", level: "info"},
+  {fields: {auth_id: "b.json"}, event: "quota_guard.query_failed", level: "warn"},
+];
+const rawLogs = JSON.stringify(logs);
+tab.logEntries = logs;
+tab.$("logDay").value = "2026-12-14";
+tab.renderLogs();
+assert.equal(tables.get("logs")[0][3], "b.json", "草稿不应影响日志显示");
+await click("saveAccountNames");
+assert.deepEqual(saved, {...original, account_names: {...original.account_names, "a.json": "团队一", "b.json": "团队二"}});
+assert.equal(quotaTitle.textContent, "团队二", "保存时应立即同步额度规则标题");
+assert.equal(tab.$("nextTokenAccount").textContent, "团队二", "同邮箱下次刷新必须按凭证 ID 匹配");
+assert.deepEqual(Array.from(tables.get("tokenRefreshAccounts"), row => row[0]), ["团队一", "团队二", "旧凭证"]);
+assert.deepEqual(Array.from(tables.get("logs"), row => row[3]), ["团队二", "团队一"], "改名应更新已载入的归档");
+assert.equal(tables.get("logs")[0][5]["账号 ID"], "b.json");
+assert.equal(tables.get("logs")[0][5]["自定义名称"], "团队二");
+for (const term of ["团队二", "B.json"]) {
+  tab.$("logSearch").value = term;
+  assert.deepEqual(tab.filteredLogs(), [logs[1]], "支持按别名和原始 ID 筛选，导出内容保持原值");
+}
+assert.equal(JSON.stringify(logs), rawLogs);
+tab.$("logDay").value = tab.$("logSearch").value = "";
+assert.equal(control(1).checked, true, "编辑名称不得改变勾选");
+assert.equal(control(0).checked, false);
+assert.equal(control(0).dataset.authId, "a.json");
+await tab.loadAll();
+assert.equal(cards()[0].children[0].children[1].textContent, "团队一");
+click("editAccountNames"); edit(0, "临时草稿"); click("cancelAccountNames");
+assert.equal(tab.hasDraft(), false);
+assert.equal(tab.accountAlias("a.json"), "团队一");
+click("editAccountNames"); edit(0, "  ");
+await click("saveAccountNames");
+assert.equal(cards()[0].children[0].children[1].textContent, accounts[0].label);
+assert.equal(tables.get("tokenRefreshAccounts")[0][0], accounts[0].label);
+assert.equal(tables.get("tokenRefreshAccounts")[1][0], "团队二");
+assert.deepEqual(saved.account_names, {"offline.json": "离线账号", "b.json": "团队二"});
+click("editAccountNames"); edit(1, "未保存"); revision++;
+await assert.rejects(click("saveAccountNames"), /未覆盖/);
+assert.equal(control(1).value, "未保存");
+await assert.rejects(tab.loadAll(), /未覆盖/);
+await tab.loadAll(true);
+assert.equal(tab.hasDraft(), false);
+assert.equal(tab.accountAlias("b.json"), "团队二");
+console.log("账号名称验证通过：同邮箱分开保存、凭证名、勾选、离线保留、取消、清空和冲突保护。");

@@ -259,6 +259,20 @@ func TestRefreshConfigurationAndExpiry(t *testing.T) {
 	}
 }
 
+func TestNextRefreshAccountIDWithDuplicateLabels(t *testing.T) {
+	w, cfg, f := newRefreshFixture(t)
+	f.auths[0].Label, f.auths[1].Label = "same@example.com", "same@example.com"
+	view, _ := w.tokenRefreshPlan(cfg, time.Now())
+	if view.NextAccountID != "b" || view.NextAccount != "same@example.com" || view.NextAt == nil || !view.NextAt.Equal(*view.Accounts[0].NextAt) {
+		t.Fatalf("同名账号应按队列返回下次刷新的凭证 ID 并保留原名称：%+v", view)
+	}
+	cfg.TokenRefreshEnabled = false
+	view, _ = w.tokenRefreshPlan(cfg, time.Now())
+	if view.NextAccountID != "" || view.NextAccount != "" || view.NextAt != nil {
+		t.Fatalf("未启用刷新时不应显示下次刷新账号：%+v", view)
+	}
+}
+
 func TestRefreshQueueSerialAndReschedule(t *testing.T) {
 	w, cfg, f := newRefreshFixture(t)
 	var calls []string

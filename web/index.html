@@ -142,7 +142,7 @@
     .toolbar label { margin: 0; flex: 1 1 140px; min-width: 0; }
     .toolbar input, .toolbar select { display: block; margin-top: 6px; height: 36px; }
     .view > .card + .card { margin-top: 16px; }
-    .refresh-summary { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 20px; padding: 20px; }
+    .refresh-summary { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 20px; padding: 20px; overflow-wrap: anywhere; }
     .refresh-summary strong { display: block; margin: 7px 0 4px; font-size: 20px; font-weight: 600; letter-spacing: -.02em; overflow-wrap: anywhere; }
     .duration-input { display: grid; grid-template-columns: minmax(0, 1fr) 96px; gap: 8px; max-width: 360px; }
     .duration-input select { height: 36px; }
@@ -150,11 +150,17 @@
     #runProgress { margin: 0 0 18px; padding: 14px 18px; overflow-wrap: anywhere; }
     #runProgress .row { align-items: center; justify-content: space-between; }
     progress { display: block; width: 100%; height: 8px; margin: 12px 0; accent-color: var(--primary); }
-    .account-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 10px; padding: 16px 18px; max-height: 340px; overflow: auto; }
-    .account-list label.check { align-items: start; margin: 0; padding: 10px; border: 1px solid var(--border); border-radius: 6px; overflow-wrap: anywhere; }
-    .account-list input { flex: none; margin-top: 3px; }
-    .account-list span { min-width: 0; }
-    .account-list small { display: block; margin-top: 4px; }
+    .account-tools { align-items: center; }
+    #editAccountNames, #cancelAccountNames { margin-inline-start: auto; }
+    .account-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 10px; padding: 16px 18px; max-height: 480px; overflow: auto; }
+    .account-card { display: flex; flex-direction: column; gap: 5px; min-width: 0; margin: 0; padding: 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 12px; overflow-wrap: anywhere; }
+    .account-card:has(input:checked), .account-card:focus-within { border-color: var(--ring); }
+    .account-card:has(input[type=checkbox]:enabled) { cursor: pointer; }
+    .account-title { display: flex; align-items: start; gap: 8px; min-width: 0; }
+    .account-title input[type=checkbox] { flex: none; margin-top: 2px; }
+    .account-title span { min-width: 0; }
+    .account-file { font: 11px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing: -.04em; color: var(--muted-foreground); overflow-wrap: anywhere; text-wrap: balance; }
+    .account-card small { margin-top: auto; font-weight: 400; }
     [hidden] { display: none !important; }
     @media (max-width: 680px) {
       body { padding: 20px 16px; }
@@ -184,6 +190,11 @@
       .data-table tbody tr:last-child { border: 0; }
       .data-table td { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 12px; width: 100%; padding: 5px 0; border: 0; }
       .data-table td::before { content: attr(data-label); color: var(--muted-foreground); }
+    }
+    @media (max-width: 520px) {
+      .account-tools { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+      #nameHint { grid-column: 1 / -1; }
+      #editAccountNames, #cancelAccountNames { margin-inline-start: 0; }
     }
     @media (prefers-reduced-motion: reduce) { button { transition: none; } }
   </style>
@@ -234,7 +245,21 @@
     <div class="card"><div class="card-header"><h2>预热概况</h2></div><div class="card-body"><p class="muted" data-needs-connection>连接后查看状态</p><dl id="status"></dl></div></div>
   </section>
   <section id="view-results" class="view" data-view-panel="results" aria-labelledby="tab-results" hidden>
-    <div class="card"><div class="card-header"><h2>手动选择账号</h2><span id="selectionCount" class="badge">未加载</span></div><div class="toolbar"><button id="selectAll" type="button" disabled>全选可执行账号</button><button id="clearSelection" type="button" disabled>清空选择</button><button id="runSelected" class="primary" type="button" disabled>预热选中账号</button></div><fieldset id="accountChoices" disabled><div id="accounts" class="account-list"><p class="muted">连接后加载账号</p></div></fieldset></div>
+    <div class="card">
+      <div class="card-header"><h2>手动选择账号</h2><span id="selectionCount" class="badge">未加载</span></div>
+      <div class="toolbar account-tools" id="selectionTools">
+        <button id="selectAll" type="button" disabled>全选可执行账号</button>
+        <button id="clearSelection" type="button" disabled>清空选择</button>
+        <button id="runSelected" class="primary" type="button" disabled>预热选中账号</button>
+        <button id="editAccountNames" type="button" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.83 2.83 0 0 1 4 4L7 21l-5 1 1-5Z M14 6l4 4"/></svg>编辑名称</button>
+      </div>
+      <div class="toolbar account-tools" id="nameTools" hidden>
+        <small id="nameHint">名称仅在本插件内显示，最多 64 个字符。留空恢复原名。</small>
+        <button id="cancelAccountNames" type="button">取消</button>
+        <button id="saveAccountNames" class="primary" type="button" disabled>保存名称</button>
+      </div>
+      <fieldset id="accountChoices" disabled><div id="accounts" class="account-list"><p class="muted">连接后加载账号</p></div></fieldset>
+    </div>
     <div class="card"><div class="card-header"><h2>最近一轮账号结果</h2></div><div id="results" class="table-wrap"><p class="empty">连接后查看结果</p></div></div>
   </section>
   <section id="view-tokens" class="view" data-view-panel="tokens" aria-labelledby="tab-tokens" hidden>
@@ -314,6 +339,7 @@
 const base = "/v0/management/plugins/codex-5h-reset";
 const configPath = "/v8/management/config/plugins/configs/codex-5h-reset";
 let configETag = "", configSaving = false;
+let accountNameDrafts = null, savingAccountNames = false;
 const storageKey = "codex-5h-reset.management-key";
 const $ = id => document.getElementById(id);
 let configuration = null, currentStatus = null, connected = false, submitting = false, settingsDirty = false;
@@ -416,7 +442,7 @@ function configChanged() {
   $("configConflict").hidden = false;
   return new Error("CPA 配置版本已变化，未覆盖服务器配置。");
 }
-function hasDraft() { return settingsDirty || tokenSettingsDirty || quotaSettingsDirty; }
+function hasDraft() { return settingsDirty || tokenSettingsDirty || quotaSettingsDirty || !!accountNameDrafts?.size; }
 async function savePluginConfig(cfg) {
   if (configSaving) throw new Error("正在保存其他设置，请稍后再试。");
   if (!$("configConflict").hidden) throw configChanged();
@@ -477,7 +503,12 @@ function renderControls() {
   $("runSelected").disabled = busy || !enabled || !selected.size;
   $("selectAll").disabled = busy || !accounts.some(canWarm);
   $("clearSelection").disabled = busy || !selected.size;
-  $("accountChoices").disabled = busy;
+  $("selectionTools").hidden = !!accountNameDrafts;
+  $("nameTools").hidden = !accountNameDrafts;
+  $("editAccountNames").disabled = busy || !accounts.some(a => a.id?.trim());
+  $("saveAccountNames").disabled = busy || savingAccountNames || !accountNameDrafts?.size;
+  $("cancelAccountNames").disabled = savingAccountNames;
+  $("accountChoices").disabled = busy || savingAccountNames;
   $("selectionCount").textContent = "已选 " + selected.size + " / " + accounts.filter(canWarm).length;
   const p = currentStatus?.history.last_progress;
   $("stopRun").hidden = !currentStatus?.running || !!p?.finished_at;
@@ -504,12 +535,12 @@ function renderStatus(data) {
     $("progressBar").max = Math.max(1, p.total); $("progressBar").value = p.completed + p.skipped;
     const active = (history.last_results || []).find(r => r.status === "running");
     const elapsed = Math.max(0, new Date(p.finished_at || Date.now()) - new Date(p.started_at));
-    $("progressMessage").textContent = p.error || p.succeeded + " 成功 · " + p.failed + " 失败 · " + p.skipped + " 未发送 · " + duration(elapsed) + (active ? " · 当前：" + (active.label || active.auth_id) : "");
+    $("progressMessage").textContent = p.error || p.succeeded + " 成功 · " + p.failed + " 失败 · " + p.skipped + " 未发送 · " + duration(elapsed) + (active ? " · 当前：" + accountDisplayName(active.auth_id, active.label) : "");
   }
-  const signature = JSON.stringify(history.last_results);
+  const signature = JSON.stringify([history.last_results, configuration?.account_names]);
   if (signature !== resultsSignature) {
     resultsSignature = signature;
-    table("results", ["账号", "模型", "结果", "HTTP", "耗时", "说明"], (history.last_results || []).map(r => [r.label || r.auth_id, r.model, resultName(r), r.status_code || "—", r.finished_at ? duration(r.duration_ms || 0) : "—", r.error || (r.status === "stopped" ? "停止后未发送请求" : "—")]));
+    table("results", ["账号", "模型", "结果", "HTTP", "耗时", "说明"], (history.last_results || []).map(r => [accountDisplayName(r.auth_id, r.label), r.model, resultName(r), r.status_code || "—", r.finished_at ? duration(r.duration_ms || 0) : "—", r.error || (r.status === "stopped" ? "停止后未发送请求" : "—")]));
   }
   renderQuotaStatus(data.quota_guard);
   renderControls();
@@ -526,7 +557,7 @@ function renderModelHint() {
   const missing = known.filter(a => !a.models.includes(model));
   $("modelHint").textContent = "已注册 " + (known.length - missing.length) + " / " + eligible.length
     + (eligible.length > known.length ? " · " + (eligible.length - known.length) + " 个账号暂无模型列表" : "")
-    + (missing.length ? " · 未注册：" + missing.map(a => a.label || a.id).join("、") + "（支持模型别名）" : "");
+    + (missing.length ? " · 未注册：" + missing.map(a => accountDisplayName(a.id, a.label)).join("、") + "（支持模型别名）" : "");
 }
 function renderModelOptions() {
   const models = new Set(accounts.filter(canWarm).flatMap(a => a.models || []));
@@ -536,32 +567,103 @@ function renderModelOptions() {
   renderModelHint();
 }
 $("model").addEventListener("input", renderModelHint);
+function accountAlias(id) {
+  const names = configuration?.account_names;
+  return id && names && Object.hasOwn(names, id) && typeof names[id] === "string" ? names[id].trim() : "";
+}
+function accountDisplayName(id, original) {
+  return accountAlias(id) || original || id || "";
+}
+function credentialName(account) {
+  const filename = account.name?.trim() || account.id?.trim() || "";
+  return filename.split(/[/\\]/).pop().replace(/\.json$/i, "");
+}
 function renderAccounts() {
-  $("accounts").replaceChildren();
+  const list = $("accounts"), scrollTop = list.scrollTop;
+  list.replaceChildren();
   const valid = new Set(accounts.filter(canWarm).map(a => a.id));
   for (const id of selected) if (!valid.has(id)) selected.delete(id);
   if (!accounts.length) { const empty = document.createElement("p"); empty.className = "muted"; empty.textContent = "CPA 中没有 Codex 账号。"; $("accounts").append(empty); }
   accounts.forEach(a => {
-    const label = document.createElement("label"), input = document.createElement("input"), text = document.createElement("span"), note = document.createElement("small");
-    label.className = "check"; input.type = "checkbox"; input.checked = selected.has(a.id); input.disabled = !valid.has(a.id); input.dataset.authId = a.id || "";
-    text.textContent = a.label || a.id || "缺少账号 ID";
+    const label = document.createElement("label"), input = document.createElement("input"), title = document.createElement("span"), note = document.createElement("small");
+    const filename = credentialName(a), original = a.label || filename || "缺少账号 ID", alias = accountAlias(a.id);
+    label.className = "account-card"; title.className = "account-title"; input.dataset.authId = a.id || "";
+    if (accountNameDrafts) {
+      input.type = "text"; input.maxLength = 64; input.autocomplete = "off"; input.placeholder = original;
+      input.value = accountNameDrafts.get(a.id) ?? alias; input.disabled = !a.id?.trim();
+      input.setAttribute("aria-label", "自定义名称 " + (filename || original));
+      input.setAttribute("aria-describedby", "nameHint");
+      input.addEventListener("input", () => {
+        if (input.value.trim() === alias) accountNameDrafts.delete(a.id);
+        else accountNameDrafts.set(a.id, input.value);
+        renderControls();
+      });
+      title.append(input);
+    } else {
+      const text = document.createElement("span");
+      text.textContent = alias || original;
+      if (alias) text.title = original;
+      input.type = "checkbox"; input.checked = selected.has(a.id); input.disabled = !valid.has(a.id);
+      input.addEventListener("change", () => { if (input.checked) selected.add(a.id); else selected.delete(a.id); renderControls(); });
+      title.append(input, text);
+    }
+    label.append(title);
+    if (filename) {
+      const file = document.createElement("span");
+      file.className = "account-file"; file.textContent = filename; label.append(file);
+    }
     note.textContent = a.disabled ? "已停用" : a.account_type === "api_key" ? "API Key · 不参与预热" : !a.id?.trim() ? "缺少账号 ID" : a.unavailable ? "CPA 标记不可用" : a.status && a.status.toLowerCase() !== "active" ? "状态：" + a.status : "已启用";
-    input.addEventListener("change", () => { if (input.checked) selected.add(a.id); else selected.delete(a.id); renderControls(); });
-    text.append(note); label.append(input, text); $("accounts").append(label);
+    label.append(note); list.append(label);
   });
+  list.scrollTop = scrollTop;
   renderModelOptions();
   renderControls();
 }
+$("editAccountNames").addEventListener("click", () => {
+  accountNameDrafts = new Map();
+  renderAccounts();
+  if (!$("accounts").scrollTop) $("accounts").querySelector("input:enabled")?.focus({preventScroll: true});
+});
+function finishEditingNames() {
+  accountNameDrafts = null;
+  renderAccounts();
+  $("editAccountNames").focus();
+}
+$("cancelAccountNames").addEventListener("click", finishEditingNames);
+$("saveAccountNames").addEventListener("click", () => action($("saveAccountNames"), "正在保存账号名称…", async () => {
+  if (!accountNameDrafts?.size || !configuration) return;
+  // 只修改本次编辑过的凭证 ID。重名邮箱和暂时离线的账号各自保留原设置。
+  const names = new Map(Object.entries(configuration.account_names || {}));
+  for (const [id, draft] of accountNameDrafts) {
+    if (draft.trim()) names.set(id, draft.trim());
+    else names.delete(id);
+  }
+  const cfg = {...configuration};
+  if (names.size) cfg.account_names = Object.fromEntries(names);
+  else delete cfg.account_names;
+  savingAccountNames = true;
+  renderControls();
+  try {
+    await savePluginConfig(cfg);
+  } finally { savingAccountNames = false; }
+  finishEditingNames();
+  renderStatus(currentStatus);
+  renderQuotaRuleNames();
+  if (tokenStatus) renderTokenRefresh(tokenStatus);
+  renderLogs();
+  notice("账号名称已保存。");
+}));
 function filteredLogs() {
   const text = $("logSearch").value.trim().toLowerCase(), level = $("logLevel").value;
-  return logEntries.slice().reverse().filter(e => (!level || e.level === level) && (!text || JSON.stringify([e, eventNames[e.event]]).toLowerCase().includes(text)));
+  return logEntries.slice().reverse().filter(e => (!level || e.level === level) &&
+    (!text || accountAlias(e.fields?.auth_id).toLowerCase().includes(text) || JSON.stringify([e, eventNames[e.event]]).toLowerCase().includes(text)));
 }
 function renderLogs() {
   const rows = filteredLogs(), timezone = currentStatus?.configuration.timezone || "Asia/Singapore";
   $("logCount").textContent = rows.length + " / " + logEntries.length + " 条";
   $("logLimit").textContent = ($("logDay").value ? "UTC " + $("logDay").value + " 归档" : "最近 " + (currentStatus?.configuration.max_log_entries || 200) + " 条") + " · 最新在前" + (rows.length > 500 ? " · 显示前 500 条，可筛选或导出全部" : "");
   $("exportLogs").disabled = !rows.length;
-  const signature = JSON.stringify([rows, timezone]);
+  const signature = JSON.stringify([rows, timezone, configuration?.account_names]);
   if (signature === logsSignature) return;
   logsSignature = signature;
   const open = new Set([...$("logs").querySelectorAll("tr")].filter(tr => tr.querySelector("details[open]")).map(tr => tr.dataset.key)), scrollTop = $("logs").scrollTop;
@@ -569,7 +671,9 @@ function renderLogs() {
   table("logs", ["时间", "级别", "事件", "账号", "说明", "详情"], visible.map(e => {
     const fields = {"事件代码": e.event};
     for (const [key, value] of Object.entries(e.fields || {})) fields[fieldNames[key] || key] = key === "source" ? sourceName(value) : key === "refresh_source" ? value === "plugin" ? "插件" : "CPA 更新" : value;
-    return [formatTime(e.time, timezone), e.level, eventNames[e.event] || e.event, e.fields?.label || e.fields?.auth_id || "—", e.message, expandable(JSON.stringify(fields, null, 2), "查看详情")];
+    const alias = accountAlias(e.fields?.auth_id);
+    if (alias) fields["自定义名称"] = alias;
+    return [formatTime(e.time, timezone), e.level, eventNames[e.event] || e.event, alias || e.fields?.label || e.fields?.auth_id || "—", e.message, expandable(JSON.stringify(fields, null, 2), "查看详情")];
   }), keys);
   for (const tr of $("logs").querySelectorAll("tr")) if (open.has(tr.dataset.key)) tr.querySelectorAll("details").forEach(node => { node.open = true; });
   $("logs").scrollTop = scrollTop;
@@ -656,12 +760,12 @@ function renderTokenRefresh(data) {
   $("tokenQueueState").textContent = data.error ? "已暂停" : data.running ? "刷新中" : data.enabled ? "已开启" : "未开启";
   $("tokenQueueState").className = "badge" + (data.error ? " error" : "");
   $("nextTokenRefresh").textContent = data.error ? "已暂停" : !data.enabled ? "—" : data.next_at ? new Date(data.next_at) <= new Date() ? "排队中" : formatTime(data.next_at, timezone) : data.running ? "刷新中" : "暂无计划";
-  $("nextTokenAccount").textContent = data.next_account || "";
+  $("nextTokenAccount").textContent = accountDisplayName(data.next_account_id, data.next_account);
   $("tokenScanTime").textContent = "每分钟检查 · " + timezone;
   $("tokenScanTime").title = "最近读取 " + formatTime(data.scanned_at, timezone);
   $("tokenRefreshError").textContent = data.error || ""; $("tokenRefreshError").hidden = !data.error;
   const lastNames = {success: "成功", failed: "失败", uncertain: "结果待确认", running: "进行中", updated: "凭据已更新"};
-  table("tokenRefreshAccounts", ["账号", "令牌到期", "下次刷新", "队列状态", "最近刷新", "最近尝试", "说明"], rows.map(row => [row.label || row.id, row.expires_at ? formatTime(row.expires_at, timezone) : "—", row.next_at ? formatTime(row.next_at, timezone) : row.state === "paused" && row.planned_at ? formatTime(row.planned_at, timezone) : "—", names[row.state] || row.state, row.last_refresh ? formatTime(row.last_refresh, timezone) + " · " + (row.refresh_source === "plugin" ? "插件" : "CPA 更新") : "—", row.last_attempt ? formatTime(row.last_attempt, timezone) : "—", row.message || row.last_error || lastNames[row.last_result] || "—"]));
+  table("tokenRefreshAccounts", ["账号", "令牌到期", "下次刷新", "队列状态", "最近刷新", "最近尝试", "说明"], rows.map(row => [accountDisplayName(row.id, row.label), row.expires_at ? formatTime(row.expires_at, timezone) : "—", row.next_at ? formatTime(row.next_at, timezone) : row.state === "paused" && row.planned_at ? formatTime(row.planned_at, timezone) : "—", names[row.state] || row.state, row.last_refresh ? formatTime(row.last_refresh, timezone) + " · " + (row.refresh_source === "plugin" ? "插件" : "CPA 更新") : "—", row.last_attempt ? formatTime(row.last_attempt, timezone) : "—", row.message || row.last_error || lastNames[row.last_result] || "—"]));
 }
 async function loadTokenRefresh() {
   if (tokenRequest) return tokenRequest;
@@ -750,6 +854,7 @@ async function loadAll(discardDrafts = false) {
   if (!discardDrafts && hasDraft() && (etag !== configETag || !$("configConflict").hidden)) throw configChanged();
   if (discardDrafts) {
     settingsDirty = tokenSettingsDirty = quotaSettingsDirty = false;
+    accountNameDrafts = null;
   }
   configETag = etag;
   $("configConflict").hidden = true;
@@ -834,7 +939,7 @@ function renderQuotaStatus(data = {enabled: false, accounts: []}) {
   $("quotaError").textContent = data.error || ""; $("quotaError").hidden = !data.error;
   $("quotaState").textContent = data.error ? "查询暂停" : data.enabled ? "已开启" : "未开启";
   $("quotaState").className = "badge" + (data.error ? " error" : "");
-  const labels = new Map(accounts.map(account => [account.id, account.label || account.name || account.id]));
+  const labels = new Map(accounts.map(account => [account.id, account.label || account.name]));
   const remaining = (window, row) => window ? window.remaining.toFixed(2) + "%" + (row.error_kind ? "（上次）" : "") : "未提供";
   const checked = value => value && !value.startsWith("0001-") ? formatTime(value, currentStatus?.configuration.timezone || "Asia/Singapore") : "尚未检查";
   const state = row => !data.enabled ? "未开启" : row.error_kind ? ({authorization: "认证失败", management_auth: "管理认证失败", disabled: "已停用", api_key: "API Key · 已保护"}[row.error_kind] || "额度查询失败") : row.paused ? "保护中" : "可使用";
@@ -844,11 +949,19 @@ function renderQuotaStatus(data = {enabled: false, accounts: []}) {
       details.push("连续失败 " + row.consecutive_failures + " 次");
       if (row.next_check) details.push("下次复查 " + checked(row.next_check));
     }
-    return [labels.get(row.id) || row.id, remaining(row.five_hour, row), remaining(row.weekly, row), state(row), checked(row.checked_at), details.join("；") || "—"];
+    return [accountDisplayName(row.id, labels.get(row.id)), remaining(row.five_hour, row), remaining(row.weekly, row), state(row), checked(row.checked_at), details.join("；") || "—"];
   }));
 }
+// 只更新标题，保留用户尚未保存的保护开关和额度下限。
+function renderQuotaRuleNames(listed = new Map(accounts.map(a => [a.id, a]))) {
+  for (const row of $("quotaRules").children) {
+    const id = row.dataset.id, account = listed.get(id);
+    const suffix = !account ? " · 未连接" : account.account_type === "api_key" ? " · API Key，可取消原有保护" : account.disabled ? " · 已停用" : "";
+    row.querySelector("h3").textContent = accountDisplayName(id, account?.label || account?.name) + suffix;
+  }
+}
 function fillQuotaConfig(cfg, fallback = {}) {
-  if (quotaSettingsDirty) return;
+  if (quotaSettingsDirty) return renderQuotaRuleNames();
   const values = {...fallback, ...cfg}, rules = values.quota_guard_accounts || {};
   $("quotaEnabled").checked = values.quota_guard_enabled === true;
   $("quotaSaveHint").textContent = "已保存";
@@ -862,7 +975,7 @@ function fillQuotaConfig(cfg, fallback = {}) {
     const row = document.createElement("div"), heading = document.createElement("div"), title = document.createElement("div"), name = document.createElement("h3");
     row.className = "notification-channel quota-rule"; row.dataset.id = id; row.setAttribute("role", "group");
     name.id = "quotaAccount_" + index; row.setAttribute("aria-labelledby", name.id); title.className = "channel-heading"; heading.className = "section-heading";
-    name.textContent = (account?.label || account?.name || id) + (account?.account_type === "api_key" ? " · API Key，可取消原有保护" : account ? account.disabled ? " · 已停用" : "" : " · 未连接"); title.append(name);
+    title.append(name);
     const label = document.createElement("label"), enabled = document.createElement("input");
     label.className = "check quota-check"; enabled.type = "checkbox"; enabled.name = "quota_account_" + index; enabled.dataset.field = "enabled"; enabled.checked = !!rule;
     label.append(enabled, document.createTextNode("保护")); heading.append(title, label); row.append(heading);
@@ -875,6 +988,7 @@ function fillQuotaConfig(cfg, fallback = {}) {
     enabled.addEventListener("change", () => { for (const input of grid.querySelectorAll("input")) input.disabled = !enabled.checked; });
     row.append(grid); $("quotaRules").append(row); index++;
   }
+  renderQuotaRuleNames(listed);
   $("quotaFields").disabled = !connected;
 }
 function readQuotaRules() {

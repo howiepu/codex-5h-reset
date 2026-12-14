@@ -4,6 +4,7 @@ import vm from "node:vm";
 
 const html = fs.readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
 const code = html.slice(html.indexOf("function renderQuotaStatus("), html.indexOf("async function startManual("));
+const names = html.slice(html.indexOf("function accountAlias("), html.indexOf("function credentialName("));
 const configIO = html.slice(html.indexOf("async function readPluginConfig()"), html.indexOf("function table("));
 class Element {
   constructor(tag = "div") { this.tagName = tag; this.children = []; this.dataset = {}; this.listeners = {}; this.checked = false; this.value = ""; }
@@ -35,7 +36,7 @@ const context = vm.createContext({
     return {data: {status: "ok"}, etag: JSON.stringify(String(saved.length))};
   },
 });
-vm.runInContext(configIO + code, context);
+vm.runInContext(configIO + names + code, context);
 context.$("configConflict").hidden = true;
 context.accounts.push({id: "key", account_type: "api_key"});
 context.renderQuotaStatus({enabled: true, accounts: [
@@ -71,7 +72,17 @@ nodes.get("quotaSettings").listeners.submit({preventDefault() {}}); await pendin
 assert.deepEqual(saved.at(-1), original, "额度保护保存不得修改预热开关或令牌刷新设置");
 const input = rows[0].querySelector('[data-field="five_hour_min_remaining"]');
 input.value = "25"; nodes.get("quotaSettings").listeners.input();
+const withNames = {...original, account_names: {a: "主用", b: "备用", disconnected: "离线凭证"}};
+context.configuration = withNames;
+context.renderQuotaRuleNames();
+assert.deepEqual(rows.map(row => row.querySelector("h3").textContent), ["主用", "备用", "离线凭证 · 未连接"]);
+assert.equal(input.value, "25", "改名保留未保存的保护下限");
+assert.equal(context.readQuotaRules().a.five_hour_min_remaining, 25, "按原凭证 ID 提交规则");
+context.renderQuotaStatus({enabled: true, accounts: [{id: "b"}, {id: "a", paused: true}, {id: "disconnected"}]});
+assert.deepEqual(Array.from(tables.at(-1)[2], row => row[0]), ["备用", "主用", "离线凭证"]);
+context.configuration = original;
 context.fillQuotaConfig(original); assert.equal(input.value, "25", "刷新时保留未保存的额度草稿");
+assert.equal(rows[0].querySelector("h3").textContent, "账号 A", "清空名称应恢复原名");
 nodes.get("quotaSettings").listeners.submit({preventDefault() {}}); await pending;
 assert.equal(saved.at(-1).quota_guard_accounts.a.five_hour_min_remaining, 25);
 input.value = ""; assert.throws(() => context.readQuotaRules(), /额度下限/);

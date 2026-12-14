@@ -97,6 +97,8 @@ func registration(cfg config) any {
 		"metadata": map[string]any{
 			"Name": pluginName, "Version": version, "Author": "howiepu", "GitHubRepository": repository,
 			"ConfigFields": []map[string]string{
+				// 显示名由管理页直接读写，单独改名不应重启定时任务和额度复查。
+				{"Name": "account_names", "Type": "object", "Description": "仅在本插件管理页显示的自定义名称，按完整 CPA 凭证 ID 保存"},
 				{"Name": "model", "Type": "string", "Description": "预热使用的 Codex 模型"},
 				{"Name": "prompt", "Type": "string", "Description": "发送给每个账号的消息"},
 				{"Name": "random_arithmetic", "Type": "boolean", "Description": "每次账号请求发送随机算术题，启用后忽略 prompt，默认关闭"},

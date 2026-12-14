@@ -103,6 +103,9 @@ assert.deepEqual(nodes.get("modelOptions").children.map(option => option.value),
 assert.match(nodes.get("modelHint").textContent, /1 \/ 3.*1 个账号暂无模型列表.*未注册：账号 B/);
 nodes.get("model").value = "possible-alias"; nodes.get("model").listeners.input();
 assert.match(nodes.get("modelHint").textContent, /0 \/ 3.*未注册：账号 A、账号 B.*支持模型别名/);
+context.configuration = {...context.configuration, account_names: {b: "备用"}};
+context.renderModelHint();
+assert.match(nodes.get("modelHint").textContent, /未注册：账号 A、备用/);
 assert.equal(nodes.get("model").value, "possible-alias");
 context.accounts = [{id: "legacy"}]; context.renderModelOptions();
 assert.match(nodes.get("modelHint").textContent, /CPA 暂未提供模型列表/);
