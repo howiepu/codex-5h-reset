@@ -97,9 +97,13 @@
     .event-cell, .log-details pre { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
     .log-details summary { width: fit-content; max-width: 100%; cursor: pointer; color: var(--muted-foreground); font-size: 12px; }
     .log-details pre { max-width: 100%; max-height: 240px; margin: 10px 0 0; padding: 10px; border: 1px solid var(--border); border-radius: 5px; background: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; overflow: auto; }
-    dl { display: grid; grid-template-columns: 100px minmax(0, 1fr); gap: 16px 24px; margin: 0; font-size: 13px; }
-    dt { color: var(--muted-foreground); }
-    dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+    #status { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 24px; margin: 0; padding: 16px 18px; font-size: 13px; font-variant-numeric: tabular-nums; }
+    #status > div { display: grid; grid-template-columns: 4em minmax(0, 1fr); gap: 12px; }
+    #status dt { color: var(--muted-foreground); }
+    #status dd { margin: 0; overflow-wrap: anywhere; }
+    #status .next-runs { grid-column: 1 / -1; }
+    #nextRuns { display: flex; flex-wrap: wrap; gap: 4px 20px; }
+    #nextRuns span { min-width: 0; }
     fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
     fieldset:disabled { opacity: .55; }
     .settings-section { display: grid; gap: 20px; padding: 24px; border-bottom: 1px solid var(--border); }
@@ -141,7 +145,7 @@
     .toolbar { display: flex; align-items: end; gap: 12px; flex-wrap: wrap; padding: 14px 18px; border-bottom: 1px solid var(--border); }
     .toolbar label { margin: 0; flex: 1 1 140px; min-width: 0; }
     .toolbar input, .toolbar select { display: block; margin-top: 6px; height: 36px; }
-    .view > .card + .card { margin-top: 16px; }
+    .view > .card:not([hidden]) + .card { margin-top: 16px; }
     .refresh-summary { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 20px; padding: 20px; overflow-wrap: anywhere; }
     .refresh-summary strong { display: block; margin: 7px 0 4px; font-size: 20px; font-weight: 600; letter-spacing: -.02em; overflow-wrap: anywhere; }
     .duration-input { display: grid; grid-template-columns: minmax(0, 1fr) 96px; gap: 8px; max-width: 360px; }
@@ -162,12 +166,16 @@
     .account-file { font: 11px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing: -.04em; color: var(--muted-foreground); overflow-wrap: anywhere; text-wrap: balance; }
     .account-card small { margin-top: auto; font-weight: 400; }
     [hidden] { display: none !important; }
+    @media (max-width: 980px) {
+      #status { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
     @media (max-width: 680px) {
       body { padding: 20px 16px; }
       .header-actions { width: 100%; }
       .header-actions .badge { margin-right: auto; }
       .menu { display: flex; width: 100%; }
       .menu button { flex: 1 0 calc(50% - 4px); }
+      .menu #tab-logs { flex-basis: 100%; }
       .page-heading { padding: 24px 0 16px; }
       h1 { font-size: 23px; }
       .settings-section { padding: 20px 16px; }
@@ -182,7 +190,7 @@
       .code-input { min-height: 165px; }
       .schedule { grid-template-columns: minmax(0, 1fr) 110px; }
       .schedule button { justify-self: end; }
-      dl { grid-template-columns: 76px minmax(0, 1fr); gap: 14px; }
+      #status { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 14px 16px; }
       .data-table, .data-table tbody, .data-table tr { display: block; width: 100%; }
       .data-table colgroup { display: none; }
       .data-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -229,20 +237,37 @@
   </div>
   <section id="runProgress" class="card" aria-label="本轮进度" hidden><div class="row"><strong id="progressTitle">本轮进度</strong><span id="progressCount" class="badge"></span></div><progress id="progressBar" aria-label="已完成账号数量" max="1" value="0"></progress><p id="progressMessage" class="muted"></p></section>
   <nav class="menu" aria-label="插件菜单">
-    <button id="tab-logs" type="button" data-view="logs" aria-controls="view-logs" aria-current="page"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8m-8 4h5"/></svg>运行日志</button>
-    <button id="tab-status" type="button" data-view="status" aria-controls="view-status"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>运行状态</button>
+    <button id="tab-logs" type="button" data-view="logs" aria-controls="view-logs" aria-current="page"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="18" rx="3"/><path d="M5 12h3l2-5 4 10 2-5h3"/></svg>状态与日志</button>
     <button id="tab-results" type="button" data-view="results" aria-controls="view-results"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3m2-17a3 3 0 0 1 0 6m1 5a5 5 0 0 1 3 4v2"/></svg>账号结果</button>
     <button id="tab-tokens" type="button" data-view="tokens" aria-controls="view-tokens"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-1l2 3M4 15l2 3a7 7 0 0 0 12-1"/></svg>令牌刷新</button>
     <button id="tab-settings" type="button" data-view="settings" aria-controls="view-settings"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h9m4 0h3M4 17h3m4 0h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>预热设置</button>
     <button id="tab-quota" type="button" data-view="quota" aria-controls="view-quota"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 8 3v5c0 5-8 10-8 10S4 16 4 11V6l8-3z"/><path d="m8 12 3 3 5-6"/></svg>额度保护</button>
   </nav>
-  <div class="page-heading"><h1 id="viewTitle" tabindex="-1">运行日志</h1></div>
+  <div class="page-heading"><h1 id="viewTitle" tabindex="-1">状态与日志</h1></div>
   <p id="storageError" role="alert" hidden></p>
   <section id="view-logs" class="view" data-view-panel="logs" aria-labelledby="tab-logs">
-    <div class="card"><div class="card-header"><div class="card-title"><h2>事件记录</h2><span id="logCount" class="badge">0 条</span></div><small id="logLimit">最新在前</small></div><div class="toolbar"><label for="logSearch">搜索<input id="logSearch" type="search" placeholder="账号、事件、轮次…"></label><label for="logLevel">日志级别<select id="logLevel"><option value="">全部</option><option value="warn">警告</option><option value="error">错误</option><option value="info">信息</option></select></label><label for="logDay">归档日期 · UTC<input id="logDay" type="date" title="留空查看最近日志"></label><button id="exportLogs" type="button" disabled>导出筛选结果</button></div><div id="logs" class="table-wrap"><p class="empty">连接后查看日志</p></div></div>
-  </section>
-  <section id="view-status" class="view" data-view-panel="status" aria-labelledby="tab-status" hidden>
-    <div class="card"><div class="card-header"><h2>预热概况</h2></div><div class="card-body"><p class="muted" data-needs-connection>连接后查看状态</p><dl id="status"></dl></div></div>
+    <dl id="status" class="card" aria-label="预热概况" hidden>
+      <div><dt>运行状态</dt><dd id="runState"></dd></div>
+      <div><dt>插件版本</dt><dd id="pluginVersion"></dd></div>
+      <div><dt>时区</dt><dd id="runTimezone"></dd></div>
+      <div><dt>最近运行</dt><dd id="lastRun"></dd></div>
+      <div><dt>触发来源</dt><dd id="lastSource"></dd></div>
+      <div><dt>最近轮次</dt><dd id="lastRunId"></dd></div>
+      <div class="next-runs"><dt>下次计划</dt><dd id="nextRuns"></dd></div>
+    </dl>
+    <div class="card">
+      <div class="card-header">
+        <div class="card-title"><h2>运行日志</h2><span id="logCount" class="badge">0 条</span></div>
+        <small id="logLimit">最新在前</small>
+      </div>
+      <div class="toolbar">
+        <label for="logSearch">搜索<input id="logSearch" type="search" placeholder="账号、事件、轮次…"></label>
+        <label for="logLevel">日志级别<select id="logLevel"><option value="">全部</option><option value="warn">警告</option><option value="error">错误</option><option value="info">信息</option></select></label>
+        <label for="logDay">归档日期 · UTC<input id="logDay" type="date" title="留空查看最近日志"></label>
+        <button id="exportLogs" type="button" disabled>导出筛选结果</button>
+      </div>
+      <div id="logs" class="table-wrap"><p class="empty">连接后查看日志</p></div>
+    </div>
   </section>
   <section id="view-results" class="view" data-view-panel="results" aria-labelledby="tab-results" hidden>
     <div class="card">
@@ -348,8 +373,7 @@ let tokenSettingsDirty = false, tokenStatus = null, activeView = "logs", tokenRe
 let quotaSettingsDirty = false;
 const selected = new Set();
 const views = {
-  logs: "运行日志",
-  status: "运行状态",
+  logs: "状态与日志",
   results: "账号结果",
   tokens: "令牌刷新",
   settings: "预热设置",
@@ -521,11 +545,20 @@ function renderStatus(data) {
   currentStatus = data;
   $("connectionCacheState").textContent = data.connection?.cached ? "后台连接已缓存" : data.connection?.error || "连接后自动缓存后台凭据";
   const cfg = data.configuration, history = data.history, p = history.last_progress;
-  $("status").replaceChildren();
-  const next = data.schedules.map(s => s.id + " · " + formatTime(s.time, cfg.timezone)).join("；") || "未设置启用的日程";
-  for (const [label, value] of [["插件版本", data.version], ["状态", data.running ? "正在预热" : cfg.enabled ? "已启用" : "已停用"], ["时区", cfg.timezone], ["下次计划", cfg.enabled ? next : "插件已停用"], ["最近运行", formatTime(history.last_run, cfg.timezone)], ["触发来源", sourceName(history.last_source)], ["最近轮次", p?.id || "—"]]) {
-    const dt = document.createElement("dt"), dd = document.createElement("dd"); dt.textContent = label; dd.textContent = value; $("status").append(dt, dd);
-  }
+  $("status").hidden = false;
+  $("runState").textContent = data.running ? "正在预热" : cfg.enabled ? "已启用" : "已停用";
+  $("pluginVersion").textContent = data.version;
+  $("runTimezone").textContent = cfg.timezone;
+  $("lastRun").textContent = formatTime(history.last_run, cfg.timezone);
+  $("lastSource").textContent = sourceName(history.last_source);
+  $("lastRunId").textContent = p?.id || "—";
+  const schedules = cfg.enabled ? data.schedules || [] : [];
+  $("nextRuns").replaceChildren(...schedules.map(s => {
+    const item = document.createElement("span");
+    item.textContent = s.id + " · " + formatTime(s.time, cfg.timezone);
+    return item;
+  }));
+  if (!schedules.length) $("nextRuns").textContent = cfg.enabled ? "未设置启用的日程" : "插件已停用";
   $("storageError").textContent = [data.state_error, data.archive_error].filter(Boolean).join("；");
   $("storageError").hidden = !$("storageError").textContent;
   $("runProgress").hidden = !p;
@@ -862,7 +895,7 @@ async function loadAll(discardDrafts = false) {
   logEntries = logs.logs || []; renderAccounts(); renderLogs(); fillQuotaConfig(cfg, data.configuration);
   $("connectionState").textContent = "已连接 CPA"; $("settingsFields").disabled = false; $("tokenRefreshFields").disabled = false; $("refresh").disabled = false;
   if (activeView === "tokens") await loadTokenRefresh();
-  document.querySelectorAll("[data-needs-connection]").forEach(node => { node.hidden = true; }); schedulePoll();
+  schedulePoll();
 }
 async function action(button, message, fn) {
   button.disabled = true; notice(message);
