@@ -158,10 +158,10 @@ node scripts/ui_settings_smoke.mjs
 node scripts/ui_quota_smoke.mjs
 mkdir -p dist
 go build -buildmode=c-shared -o dist/codex-5h-reset.dylib .
-python3 scripts/abi_smoke.py dist/codex-5h-reset.dylib 0.1.11
+python3 scripts/abi_smoke.py dist/codex-5h-reset.dylib 0.1.12
 python3 scripts/ui_server_smoke.py dist/codex-5h-reset.dylib
 # 指向支持插件的 CPA 可执行文件，使用隔离的临时配置和空账号目录。
-python3 scripts/cpa_host_smoke.py /path/to/cli-proxy-api dist/codex-5h-reset.dylib 0.1.11
+python3 scripts/cpa_host_smoke.py /path/to/cli-proxy-api dist/codex-5h-reset.dylib 0.1.12
 ```
 
 启动模拟页面：
@@ -172,7 +172,7 @@ python3 scripts/ui_test_server.py dist/codex-5h-reset.dylib
 
 使用模拟密钥 `test-management-key`；账号、模型请求和默认 Webhook 均为本地模拟数据。
 
-使用 Docker 运行 `bash scripts/build_linux.sh 0.1.11` 构建 Linux 发布包。脚本在 manylinux2014 中构建，检查最高 GLIBC 版本不超过 2.17，并实际加载动态库验证 ABI。
+使用 Docker 运行 `bash scripts/build_linux.sh 0.1.12` 构建 Linux 发布包。脚本在 manylinux2014 中构建，检查最高 GLIBC 版本不超过 2.17，并实际加载动态库验证 ABI。
 
 </details>
 
