@@ -8,6 +8,7 @@ import tempfile
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from socketserver import TCPServer
 from threading import Lock
 from urllib.parse import parse_qs, urlsplit
 
@@ -143,7 +144,14 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+class LocalTestServer(ThreadingHTTPServer):
+    def server_bind(self):
+        # 仅监听 IPv4 回环，避免本机反向 DNS 查询阻塞模拟服务启动。
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address
+
+
+server = LocalTestServer(("127.0.0.1", args.port), Handler)
 config["notify_webhook_url"] = f"http://127.0.0.1:{server.server_port}/mock/webhook"
 configure()
 print(f"UI 测试：http://127.0.0.1:{server.server_port}/v0/resource/plugins/codex-5h-reset/status", flush=True)
