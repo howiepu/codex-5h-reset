@@ -134,6 +134,7 @@ type warmer struct {
 	connectionVersion uint64
 	quotaVerified     map[string]bool
 	warmupScopes      map[string]string
+	modelTests        map[string]bool
 }
 
 func newWarmer(host hostFunc) *warmer {

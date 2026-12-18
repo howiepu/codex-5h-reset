@@ -157,10 +157,30 @@
     .account-tools { align-items: center; }
     #editAccountNames, #cancelAccountNames { margin-inline-start: auto; }
     .account-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 10px; padding: 16px 18px; max-height: 480px; overflow: auto; }
-    .account-card { display: flex; flex-direction: column; gap: 5px; min-width: 0; margin: 0; padding: 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 12px; overflow-wrap: anywhere; }
+    .account-card { position: relative; display: flex; flex-direction: column; gap: 5px; min-width: 0; margin: 0; padding: 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 12px; overflow-wrap: anywhere; }
     .account-card:has(input:checked), .account-card:focus-within { border-color: var(--ring); }
     .account-card:has(input[type=checkbox]:enabled) { cursor: pointer; }
-    .account-title { display: flex; align-items: start; gap: 8px; min-width: 0; }
+    .account-title { display: flex; align-items: start; gap: 8px; min-width: 0; margin: 0; font-size: 12px; }
+    .account-title:has(input[type=checkbox]) { margin-inline-end: 72px; min-height: 22px; padding-top: 2px; }
+    .account-title:has(input[type=checkbox]:enabled)::after { content: ""; position: absolute; inset: 0; cursor: pointer; }
+    .test-model { position: absolute; top: 5px; right: 6px; min-height: 30px; padding: 4px 8px; font-size: 12px; }
+    .model-dialog { width: min(440px, calc(100% - 32px)); max-height: calc(100dvh - 32px); padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--background); color: var(--foreground); box-shadow: 0 16px 60px #0002; overflow-wrap: anywhere; }
+    .model-dialog::backdrop { background: rgb(9 9 11 / 46%); }
+    .model-dialog h2 { font-size: 18px; letter-spacing: -.02em; }
+    .model-dialog .form-actions { justify-content: flex-end; gap: 8px; }
+    .model-dialog .settings-section { gap: 16px; }
+    .test-account { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 14px; align-items: baseline; font-size: 13px; }
+    .test-account small { grid-column: 2; }
+    .test-hint { font-size: 12px; color: var(--muted-foreground); }
+    .model-dialog [role=status]:has(#testFeedback[hidden]) { display: none; }
+    .test-warning { padding: 12px; border-radius: 6px; background: var(--warning-background); color: var(--warning); font-size: 12px; }
+    .test-warning label.check { margin: 8px 0 0; }
+    .test-warning input { flex: none; }
+    .test-feedback { display: grid; gap: 8px; font-size: 13px; font-variant-numeric: tabular-nums; background: var(--muted); }
+    .test-feedback .row { align-items: center; justify-content: space-between; }
+    .test-feedback.success strong { color: light-dark(#166534, #86efac); }
+    .test-feedback.error { background: var(--danger-background); border-color: transparent; }
+    .test-feedback button { justify-self: start; min-height: 30px; padding: 4px 8px; font-size: 12px; }
     .account-title input[type=checkbox] { flex: none; margin-top: 2px; }
     .account-title span { min-width: 0; }
     .account-file { font: 11px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing: -.04em; color: var(--muted-foreground); overflow-wrap: anywhere; text-wrap: balance; }
@@ -359,6 +379,33 @@
     </fieldset></form>
   </section>
 </main>
+<dialog id="testDialog" class="model-dialog" aria-labelledby="testHeading" aria-describedby="testImpact">
+  <form id="testForm" autocomplete="off">
+    <div class="settings-section">
+      <h2 id="testHeading">模型测试</h2>
+      <div class="test-account"><span class="muted">测试账号</span><strong id="testAccount"></strong><small id="testFile" class="account-file"></small></div>
+      <div class="field">
+        <label for="testModel">测试模型</label>
+        <input id="testModel" list="testModels" placeholder="搜索或输入模型名称" spellcheck="false" maxlength="512" required autofocus aria-describedby="testHint">
+        <datalist id="testModels"></datalist>
+        <small id="testHint"></small>
+      </div>
+      <div id="testImpact" class="test-hint">测试会消耗少量额度。验证成功后，CPA 可能解除该账号的额度冷却。</div>
+      <div id="testGuard" class="test-warning" hidden>
+        <p id="testGuardReason"></p>
+        <label class="check" id="testApproval" hidden><input type="checkbox" id="testConfirm">本次仍要测试，可能消耗保留额度</label>
+      </div>
+      <div role="status" aria-live="polite" aria-atomic="true">
+        <div id="testFeedback" class="notification-feedback test-feedback" hidden>
+          <div class="row"><strong id="testVerdict"></strong><span id="testMetrics"></span></div>
+          <p id="testError" hidden></p>
+          <button type="button" id="copyTestError" hidden>复制错误信息</button>
+        </div>
+      </div>
+    </div>
+    <div class="form-actions"><button type="button" id="closeTest">关闭</button><button type="submit" class="primary" id="submitTest">开始测试</button></div>
+  </form>
+</dialog>
 <script>
 "use strict";
 const base = "/v0/management/plugins/codex-5h-reset";
@@ -382,6 +429,7 @@ const views = {
 const eventNames = {"configuration.updated": "配置加载", "schedule.planned": "计划安排", "schedule.triggered": "定时触发", "schedule.skipped": "计划跳过", "warmup.started": "开始预热", "warmup.selection": "账号选择", "warmup.no_credentials": "无可用账号", "warmup.credential_started": "账号开始", "warmup.credential": "账号结果", "warmup.finished": "本轮结束", "notification.sent": "通知已发送", "notification.failed": "通知失败"};
 Object.assign(eventNames, {"token_refresh.started": "令牌刷新", "token_refresh.success": "令牌已更新", "token_refresh.failed": "令牌刷新异常", "token_refresh.observed": "CPA 凭据更新"});
 Object.assign(eventNames, {"quota_guard.paused": "额度保护", "quota_guard.recovered": "额度恢复", "quota_guard.query_failed": "额度查询失败", "quota_guard.retrying": "等待额度复查"});
+eventNames["model.test"] = "模型测试";
 const fieldNames = {run_id: "轮次 ID", source: "触发来源", auth_id: "账号 ID", label: "账号名称", model: "模型", status_code: "HTTP 状态", success: "请求成功", duration_ms: "耗时（ms）", error_kind: "错误分类", auth_total: "凭证总数", codex_total: "Codex 账号数", selected_count: "本轮选择数", skipped_disabled: "跳过禁用数", skipped_missing_id: "跳过缺少 ID 数", reported_unavailable: "列表中 CPA 标记不可用数（可选，交 CPA 判断）", reported_inactive: "列表中 CPA 非 active 数（可选，交 CPA 判断）", credential_count: "本轮账号数", success_count: "成功数", failure_count: "失败数", skipped_count: "未发送数", schedule_id: "日程", scheduled_at: "计划时间", channel: "通知渠道"};
 Object.assign(fieldNames, {refresh_source: "刷新来源", refreshed_at: "最近刷新", expires_at: "令牌到期", planned_at: "计划刷新", consecutive_failures: "连续失败次数", skipped_api_key: "跳过 API Key 数"});
 function showView(view) {
@@ -408,11 +456,11 @@ function rememberKey() {
 }
 $("remember").addEventListener("change", rememberKey);
 function notice(text, error = false) { $("notice").textContent = text; $("notice").className = error ? "error" : ""; }
-async function request(path, options = {}, includeETag = false) {
+async function request(path, options = {}, includeETag = false, timeout = 15000) {
   const key = $("key").value.trim();
   if (!key) throw new Error("请输入 CPA 管理密钥");
   rememberKey();
-  const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 15000);
+  const controller = new AbortController(), timer = setTimeout(() => controller.abort(), timeout);
   try {
     const headers = new Headers(options.headers);
     headers.set("Authorization", "Bearer " + key);
@@ -533,6 +581,7 @@ function renderControls() {
   $("saveAccountNames").disabled = busy || savingAccountNames || !accountNameDrafts?.size;
   $("cancelAccountNames").disabled = savingAccountNames;
   $("accountChoices").disabled = busy || savingAccountNames;
+  if ($("testDialog").open) updateTestControls();
   $("selectionCount").textContent = "已选 " + selected.size + " / " + accounts.filter(canWarm).length;
   const p = currentStatus?.history.last_progress;
   $("stopRun").hidden = !currentStatus?.running || !!p?.finished_at;
@@ -618,7 +667,7 @@ function renderAccounts() {
   for (const id of selected) if (!valid.has(id)) selected.delete(id);
   if (!accounts.length) { const empty = document.createElement("p"); empty.className = "muted"; empty.textContent = "CPA 中没有 Codex 账号。"; $("accounts").append(empty); }
   accounts.forEach(a => {
-    const label = document.createElement("label"), input = document.createElement("input"), title = document.createElement("span"), note = document.createElement("small");
+    const label = document.createElement("div"), input = document.createElement("input"), title = document.createElement("label"), note = document.createElement("small");
     const filename = credentialName(a), original = a.label || filename || "缺少账号 ID", alias = accountAlias(a.id);
     label.className = "account-card"; title.className = "account-title"; input.dataset.authId = a.id || "";
     if (accountNameDrafts) {
@@ -646,7 +695,17 @@ function renderAccounts() {
       file.className = "account-file"; file.textContent = filename; label.append(file);
     }
     note.textContent = a.disabled ? "已停用" : a.account_type === "api_key" ? "API Key · 不参与预热" : !a.id?.trim() ? "缺少账号 ID" : a.unavailable ? "CPA 标记不可用" : a.status && a.status.toLowerCase() !== "active" ? "状态：" + a.status : "已启用";
-    label.append(note); list.append(label);
+    label.append(note);
+    if (!accountNameDrafts) {
+      const test = document.createElement("button");
+      test.type = "button"; test.className = "test-model"; test.textContent = "测试模型";
+      test.setAttribute("aria-label", "测试模型 · " + (alias || original) + (filename ? " · " + filename : ""));
+      test.setAttribute("aria-haspopup", "dialog");
+      test.disabled = !!a.disabled || a.status?.toLowerCase() === "disabled" || !a.id?.trim();
+      test.addEventListener("click", () => openModelTest(a));
+      label.append(test);
+    }
+    list.append(label);
   });
   list.scrollTop = scrollTop;
   renderModelOptions();
@@ -1050,6 +1109,104 @@ $("quotaSettings").addEventListener("submit", event => {
     quotaSettingsDirty = false; $("quotaSaveHint").textContent = "已保存";
     await refreshStatus(); notice("额度保护已保存，后台将重新确认额度。");
   });
+});
+let testAccount = null, testing = false, requireQuotaConfirmation = false;
+function updateTestControls() {
+  const guard = currentStatus?.quota_guard;
+  const row = guard?.enabled && guard.accounts?.find(a => a.id === testAccount.id);
+  const blocked = requireQuotaConfirmation || !!row?.paused;
+  $("testGuard").hidden = !row && !blocked;
+  $("testGuardReason").textContent = blocked ? "额度保护中。" + (row?.reason || "请确认是否使用保留额度。") : "该账号设有额度保护，当前未达到保留下限。";
+  $("testApproval").hidden = !blocked;
+  if (!blocked) $("testConfirm").checked = false;
+  $("testConfirm").disabled = testing;
+  $("testModel").disabled = testing;
+  $("submitTest").disabled = testing || !connected || !currentStatus?.configuration.enabled || !$("testModel").value.trim() || (blocked && !$("testConfirm").checked);
+  $("submitTest").textContent = testing ? "测试中…" : $("testFeedback").hidden ? "开始测试" : "重新测试";
+}
+function resetTestResult() {
+  $("testFeedback").hidden = true;
+  $("testConfirm").checked = false;
+  const model = $("testModel").value.trim(), models = testAccount.models;
+  $("testHint").textContent = !models?.length ? "暂无注册模型列表，可手动输入模型名称。" :
+    model && !models.includes(model) ? "当前账号未列出此模型，可使用模型别名测试。" : "可搜索或手动输入，仅用于本次测试。";
+  updateTestControls();
+}
+function openModelTest(account) {
+  if (testing) {
+    if (account.id === testAccount.id) $("testDialog").showModal();
+    else notice("已有账号正在测试，请稍后再试。", true);
+    return;
+  }
+  testAccount = account;
+  requireQuotaConfirmation = false;
+  $("testAccount").textContent = accountDisplayName(account.id, account.label);
+  $("testFile").textContent = credentialName(account);
+  $("testModels").replaceChildren(...[...new Set(account.models || [])].sort().map(model => {
+    const option = document.createElement("option"); option.value = model; return option;
+  }));
+  $("testModel").value = currentStatus.configuration.model || account.models?.[0] || "";
+  resetTestResult();
+  $("testDialog").showModal();
+  $("testModel").select();
+}
+function showTestFeedback(verdict, style, metrics = "", error = "") {
+  $("testFeedback").className = "notification-feedback test-feedback " + style;
+  $("testVerdict").textContent = verdict;
+  $("testMetrics").textContent = metrics;
+  $("testError").textContent = error;
+  $("testError").hidden = $("copyTestError").hidden = !error;
+  $("copyTestError").textContent = "复制错误信息";
+  $("testFeedback").hidden = false;
+}
+async function submitModelTest(event) {
+  event.preventDefault();
+  updateTestControls();
+  if ($("submitTest").disabled) return;
+  const body = {auth_id: testAccount.id, auth_index: testAccount.auth_index || "", model: $("testModel").value.trim(), confirm_quota: $("testConfirm").checked};
+  testing = true;
+  updateTestControls();
+  showTestFeedback("正在验证模型…", "", "关闭后仍会继续");
+  try {
+    const data = await request(base + "/test-model", {method: "POST", body: JSON.stringify(body)}, false, 60000);
+    if (data?.auth_id !== body.auth_id || data.model !== body.model || typeof data.success !== "boolean") {
+      showTestFeedback("结果未确认", "error", "", "测试回执异常，请先查看运行日志。");
+      return;
+    }
+    const metrics = [data.status_code && "HTTP " + data.status_code, duration(data.duration_ms || 0)].filter(Boolean).join(" · ");
+    const verdict = data.success ? "测试成功" : data.error_kind === "uncertain" ? "结果未确认" : "测试失败";
+    showTestFeedback(verdict, data.success ? "success" : "error", metrics, data.error);
+    if (!$("testDialog").open) notice($("testAccount").textContent + " · " + body.model + " · " + verdict + "，详情见运行日志。", !data.success);
+    schedulePoll(100);
+  } catch (error) {
+    if (error.status === 409 && error.code === "quota_confirmation_required") {
+      requireQuotaConfirmation = true;
+      $("testFeedback").hidden = true;
+      if (!$("testDialog").open) notice("该账号已进入额度保护，未发送测试请求。", true);
+    } else {
+      const message = error.status ? error.message : "连接中断或超时，可能已消耗额度，请先查看运行日志。";
+      showTestFeedback(error.status ? "测试请求失败" : "结果未确认", "error", error.status ? "HTTP " + error.status : "", message);
+      if (!$("testDialog").open) notice(message, true);
+    }
+  } finally {
+    testing = false;
+    $("testConfirm").checked = false;
+    updateTestControls();
+  }
+}
+$("testForm").addEventListener("submit", submitModelTest);
+$("testModel").addEventListener("input", resetTestResult);
+$("testConfirm").addEventListener("change", updateTestControls);
+$("closeTest").addEventListener("click", () => $("testDialog").close());
+$("copyTestError").addEventListener("click", async () => {
+  const text = [$("testAccount").textContent, $("testModel").value.trim(), $("testMetrics").textContent, $("testError").textContent].filter(Boolean).join(" · ");
+  try {
+    await navigator.clipboard.writeText(text);
+    $("copyTestError").textContent = "已复制";
+  } catch {
+    window.getSelection()?.selectAllChildren($("testError"));
+    $("copyTestError").textContent = "请手动复制选中文字";
+  }
 });
 async function startManual(authIDs) {
   if (submitting || !connected || currentStatus?.running) return;

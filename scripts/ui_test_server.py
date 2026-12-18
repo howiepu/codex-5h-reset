@@ -5,6 +5,7 @@ import base64
 import hashlib
 import json
 import tempfile
+import time
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -101,6 +102,18 @@ class Handler(BaseHTTPRequestHandler):
             now = datetime.now(timezone.utc)
             usage = {"rate_limit": {"primary_window": {"used_percent": 85 if id_ == "a" else 40, "limit_window_seconds": 18000, "reset_at": int((now + timedelta(hours=2)).timestamp())}, "secondary_window": {"used_percent": 30, "limit_window_seconds": 604800, "reset_at": int((now + timedelta(days=4)).timestamp())}}}
             self.send(200, json.dumps({"status_code": 200, "body": json.dumps(usage)}).encode())
+            return
+        if parsed.path == "/v8/management/credentials/verify" and self.command == "POST":
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+            id_ = body["auth_index"]
+            assert id_ in cpa.credentials and body == {"name": id_, "auth_index": id_, "model": body["model"]}
+            time.sleep(args.model_delay)
+            code = 401 if body["model"] == "mock-401" else 429 if args.fail_second and id_ == "b" else 200
+            result = {"status": "ok" if code == 200 else "error", "verified": code == 200,
+                      "credential": {"id": id_, "auth_index": id_, **cpa.credentials[id_]}}
+            if code != 200:
+                result["error"] = "mock failure with fake-access-canary"
+            self.send(code, json.dumps(result).encode())
             return
         if parsed.path == "/v8/management/credentials/refresh" and self.command == "POST":
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))

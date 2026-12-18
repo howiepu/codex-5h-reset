@@ -77,6 +77,7 @@ func dispatch(w *warmer, method string, raw []byte) (any, error) {
 				{"Method": "POST", "Path": "/plugins/" + pluginID + "/connection"},
 				{"Method": "POST", "Path": "/plugins/" + pluginID + "/stop"},
 				{"Method": "POST", "Path": "/plugins/" + pluginID + "/test-notification"},
+				{"Method": "POST", "Path": "/plugins/" + pluginID + "/test-model"},
 			},
 			"resources": []map[string]string{{"Path": "/status", "Menu": pluginName, "Description": "Codex 每日预热设置与运行记录"}},
 		}, nil
@@ -150,6 +151,8 @@ func (w *warmer) handleManagement(req managementRequest) managementResponse {
 			return jsonResponse(http.StatusBadRequest, map[string]string{"error": err.Error()})
 		}
 		return jsonResponse(http.StatusOK, connectionState{Cached: true})
+	case "POST " + managementBase + "/test-model":
+		return w.testModel(req.Body)
 	case "POST " + managementBase + "/test-notification":
 		var cfg config
 		trimmed := bytes.TrimSpace(req.Body)

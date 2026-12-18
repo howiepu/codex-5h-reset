@@ -85,6 +85,18 @@ try:
     _, cached = call("/connection", {"url": base})
     assert cached["cached"]
     assert Path(config["state_file"] + ".connection.json").stat().st_mode & 0o777 == 0o600
+    before = status["history"]
+    for model, code in [("manual-alias", 200), ("mock-401", 401)]:
+        outer, tested = call("/test-model", {"auth_id": "b", "auth_index": "b", "model": model})
+        assert outer == 200 and tested["status_code"] == code and tested["success"] == (code == 200)
+        assert tested["model"] == model and tested["duration_ms"] >= 450
+        assert "fake-access" not in json.dumps(tested)
+    _, checked = call("/status")
+    assert checked["configuration"]["model"] == config["model"]
+    assert all(checked["history"][field] == before[field] for field in ("last_run", "last_progress", "last_results"))
+    events = [event for event in checked["history"]["logs"] if event["event"] == "model.test"]
+    assert [event["fields"]["model"] for event in events] == ["manual-alias", "mock-401"]
+    assert "fake-access" not in json.dumps(events) and "test-management-key" not in json.dumps(events)
     config.update(token_refresh_enabled=True, account_names={"a": "local-alias-a", "b": "local-alias-b"})
     request = Request(config_url, data=json.dumps(config).encode(), headers={**headers, "If-Match": etag}, method="PUT")
     with urlopen(request, timeout=2) as response:

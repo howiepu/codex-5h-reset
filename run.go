@@ -270,7 +270,7 @@ func failureForStatus(code int) (string, string) {
 	}
 }
 
-func (w *warmer) Accounts() ([]authEntry, error) {
+func (w *warmer) codexAccounts() ([]authEntry, error) {
 	var listed struct {
 		Files []authEntry `json:"files"`
 	}
@@ -285,6 +285,14 @@ func (w *warmer) Accounts() ([]authEntry, error) {
 			}
 			accounts = append(accounts, a)
 		}
+	}
+	return accounts, nil
+}
+
+func (w *warmer) Accounts() ([]authEntry, error) {
+	accounts, err := w.codexAccounts()
+	if err != nil {
+		return nil, err
 	}
 	if len(accounts) > 0 {
 		var registered struct {

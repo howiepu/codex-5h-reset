@@ -126,7 +126,8 @@ def main():
         if args.expected_version:
             assert metadata["Version"] == args.expected_version, metadata
         routes = cpa.call("management.register")
-        assert len(routes["routes"]) == 8 and len(routes["resources"]) == 1
+        assert len(routes["routes"]) == 9 and len(routes["resources"]) == 1
+        assert {"Method": "POST", "Path": "/plugins/codex-5h-reset/test-model"} in routes["routes"]
         base = "/v0/management/plugins/codex-5h-reset"
         code, html = cpa.management("GET", "/v0/resource/plugins/codex-5h-reset/status")
         assert code == 200 and b"<html" in html and b"ABI-smoke-only" not in html

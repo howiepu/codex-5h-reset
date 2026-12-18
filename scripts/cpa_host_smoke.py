@@ -85,6 +85,9 @@ with tempfile.TemporaryDirectory(prefix="codex-5h-reset-cpa-") as temp:
             assert status["quota_guard"]["enabled"] and not status["running"], status
             assert not status["history"].get("last_run"), "启动不得补发预热"
             assert call(api + "/status", authenticated=False)[0] == 401
+            missing = {"auth_id": "missing.json", "model": "mock-model"}
+            assert call(api + "/test-model", missing, authenticated=False)[0] == 401
+            assert call(api + "/test-model", missing)[0] == 409
             code, resource, _ = call("/v0/resource/plugins/codex-5h-reset/status", authenticated=False)
             assert code == 200 and b"<html" in resource and config_path.encode() in resource
             for path, field in (("/accounts", "accounts"), ("/token-refresh", "accounts"), ("/logs", "logs")):
